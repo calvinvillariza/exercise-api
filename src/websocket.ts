@@ -1,5 +1,6 @@
 import { EventEmitter } from "events";
 import * as WebSocket from "ws";
+import { NoteService } from "./services/note.service";
 
 type PriceUpdate = {
   price: number;
@@ -19,10 +20,13 @@ const runWebSocket = (
 
   console.log(`WebSocket server running on ws://localhost:${port}`);
 
+  const noteService = NoteService;
+
   let connectionCount = 0;
 
-  wss.on("connection", (ws) => {
+  wss.on("connection", (ws: WebSocket) => {
     connectionCount++;
+    noteService.clients.add(ws);
 
     const id = connectionCount;
 
@@ -41,8 +45,36 @@ const runWebSocket = (
 
     eventEmitter.on("update", handler);
 
+    ws.on("message", (raw) => {
+      let msg;
+
+      console.log("[NOTES]", noteService.notes);
+
+      try {
+        msg = JSON.parse(raw.toString());
+      } catch {
+        return; // ignore malformed messages
+      }
+
+      if (msg.type === "save") {
+        noteService.handleSave(ws, msg);
+      } else if (msg.type === "get") {
+        const note = noteService._getNote(msg.noteId);
+
+        ws.send(
+          JSON.stringify(
+            note
+              ? { type: "note", id: msg.noteId, ...note }
+              : { type: "not-found", id: msg.noteId },
+          ),
+        );
+      }
+    });
+
     ws.on("close", () => {
+      noteService.clients.delete(ws);
       eventEmitter.off("update", handler);
+      eventEmitter.off("message", noteService.handleSave);
 
       console.log(
         `[DISCONNECT] client #${id} - listener count is now: ${eventEmitter.listenerCount("update")}`,
@@ -57,7 +89,7 @@ const runWebSocket = (
     const mem = heapUsed / 1024 / 1024;
 
     console.log(
-      `--- STATUS: listener=${eventEmitter.listenerCount("update")} | HEAPUSED=${heapUsed} MEM=${mem.toFixed(2)}MB ---`,
+      `--- STATUS: listener=${eventEmitter.listenerCount("update")} | HEAPUSED=${heapUsed} MEM=${mem.toFixed(2)}MB | NOTE_SAVES=${noteService._saveCallCount()} ---`,
     );
   }, 3000);
 

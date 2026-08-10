@@ -56,7 +56,16 @@ The HTTP server also accepts WebSocket upgrades on the same port, e.g. `ws://loc
 
 On connection, the server subscribes the client to an `EventEmitter` that broadcasts a simulated price update (`{ price, ts }`) every 500ms; each client receives updates tagged with its own `clientId`. On disconnect, the client's listener is removed from the emitter.
 
-Every 3s the server logs the current `update` listener count and process heap usage to the console — useful for observing listener buildup/cleanup and memory behavior as clients connect and disconnect.
+Every 3s the server logs the current `update` listener count, process heap usage, and total note-save calls to the console — useful for observing listener buildup/cleanup and memory behavior as clients connect and disconnect.
+
+### Collaborative notes (in progress)
+
+`src/services/note.service.ts` backs a small collaborative-notes demo over the same WebSocket connection, in-memory (no persistence):
+
+- `{ type: "save", id, title, content, baseVersion, idempotencyKey }` — optimistic-concurrency write. If `baseVersion` doesn't match the server's current version, the client gets back a `"conflict"` response with the server's current content instead of overwriting it. A successful save broadcasts a `"note-updated"` message to every other connected client. `idempotencyKey` is cached so a retried request replays the original response rather than double-applying the write.
+- `{ type: "get", noteId }` — fetches a note by id; responds with `{ type: "note", ... }` or `{ type: "not-found", id }`.
+
+Still open: the client side of conflict resolution (what a client does with a `"conflict"` response) isn't wired up yet.
 
 ### Simulating client load
 
@@ -149,10 +158,12 @@ src/
   middleware/errorHandler.ts  # centralized error handler
   routes/                     # route definitions
   services/login.service.ts   # SSO demo: PKCE/nonce tracking + in-memory sessions for the OIDC flow
+  services/note.service.ts    # collaborative notes: idempotent, optimistic-concurrency save + broadcast
+  types/note.ts                # Note type as a discriminated union (synced/dirty/saving/conflict/error)
   types/order.ts               # Order type as a discriminated union
   types/product.ts            # Product type
   types/result.ts             # Result<T, E> discriminated union type
-  websocket.ts                 # WebSocket server: EventEmitter-based price update broadcast
+  websocket.ts                 # WebSocket server: price update broadcast + collaborative notes protocol
   app.ts                      # express app setup (middleware, routes, health check)
   app.test.ts                  # supertest integration checks against app.ts
   server.ts                   # entrypoint, starts the HTTP server + WebSocket server, graceful shutdown
