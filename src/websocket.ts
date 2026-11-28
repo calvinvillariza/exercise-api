@@ -58,6 +58,10 @@ const runWebSocket = (
 
       if (msg.type === "save") {
         noteService.handleSave(ws, msg);
+      } else if (msg.type === "list") {
+        noteService.handleList(ws);
+      } else if (msg.type === "delete") {
+        noteService.handleDelete(ws, msg);
       } else if (msg.type === "get") {
         const note = noteService._getNote(msg.noteId);
 

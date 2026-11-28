@@ -14,6 +14,14 @@ interface SaveMessage {
 // "note-updated" broadcasts.
 type ServerMessage = { type: string } & Record<string, unknown>;
 
+// Hard cap on how many notes may exist at once. Saves that would CREATE a
+// note past this are rejected; edits to existing notes are never blocked.
+const MAX_NOTES = 5;
+
+interface DeleteMessage {
+  noteId: string;
+}
+
 // In-memory "database" of notes: id -> { title, content, serverVersion, updatedAt }
 const notes = new Map();
 
@@ -52,6 +60,20 @@ const handleSave = (ws: WebSocket, msg: SaveMessage) => {
     return;
   }
 
+  // --- Capacity check: only a save that CREATES a note can hit the cap ---
+  // Deliberately NOT cached under the idempotency key: nothing changed on
+  // the server, and the same attempt may succeed once a note is deleted.
+  if (!current && notes.size >= MAX_NOTES) {
+    send(ws, {
+      type: "rejected",
+      idempotencyKey,
+      noteId,
+      reason: `Note limit reached (${MAX_NOTES}). Delete a note to add another.`,
+    });
+
+    return;
+  }
+
   // --- Apply the write ---
   const newVersion = currentVersion + 1;
   const updatedAt = Date.now();
@@ -85,6 +107,39 @@ const handleSave = (ws: WebSocket, msg: SaveMessage) => {
   }
 };
 
+// Every note in wire shape, so a freshly connected client can learn which
+// notes exist — "get" alone can't help a client that knows no ids yet.
+const listNotes = () => {
+  return Array.from(notes, ([id, note]) => ({
+    id,
+    title: note.title,
+    content: note.content,
+    serverVersion: note.serverVersion,
+    updatedAt: note.updatedAt,
+  }));
+};
+
+const handleList = (ws: WebSocket) => {
+  send(ws, { type: "snapshot", notes: listNotes(), limit: MAX_NOTES });
+};
+
+// Idempotent: deleting a note that's already gone still answers "deleted",
+// so a retried or duplicate delete never errors.
+const handleDelete = (ws: WebSocket, msg: DeleteMessage) => {
+  const { noteId } = msg;
+  const existed = notes.delete(noteId);
+
+  send(ws, { type: "deleted", noteId });
+
+  if (!existed) return;
+
+  for (const client of clients) {
+    if (client !== ws && client.readyState === client.OPEN) {
+      send(client, { type: "note-deleted", noteId });
+    }
+  }
+};
+
 const send = (ws: WebSocket, obj: ServerMessage) => {
   ws.send(JSON.stringify(obj));
 };
@@ -101,6 +156,10 @@ export const NoteService = {
   idempotencyCache,
   clients,
   handleSave,
+  handleList,
+  handleDelete,
+  listNotes,
+  MAX_NOTES,
   send,
   _getNote,
   _saveCallCount,
