@@ -37,15 +37,25 @@ const STORAGE_DIR = path.join(__dirname, "..", "..", "storage");
  *    an earlier point in the loop, every single tick.
  */
 const getNodeEventLoop = async (req: Request, res: Response) => {
-  console.log("1");
+  // Record the order as well as logging it, so a client can see what the
+  // server actually ran, not just the terminal.
+  const order: string[] = [];
+  const log = (step: string) => {
+    console.log(step);
+    order.push(step);
+  };
 
-  setTimeout(() => console.log("2"), 0);
+  log("1");
 
-  Promise.resolve().then(() => console.log("3"));
+  setTimeout(() => {
+    log("2");
+    // Respond from the timer: it runs last, so all four steps are recorded.
+    res.status(200).json({ order });
+  }, 0);
 
-  console.log("4");
+  Promise.resolve().then(() => log("3"));
 
-  res.status(200).json();
+  log("4");
 };
 
 /**

@@ -34,7 +34,7 @@ npm test             # node:test, via tsx
 | ------ | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | GET    | `/`                               | Renders this README as an HTML page — the default view when visiting the deployed URL in a browser                                                    |
 | GET    | `/healthz`                        | Health check: `{ status: "ok", uptime }`                                                                                                               |
-| GET    | `/api/exercise/event-loop`        | Logs event loop ordering (sync, timer, microtask) to the server console                                                                                |
+| GET    | `/api/exercise/event-loop`        | Runs sync, timer, and microtask logs; prints them to the server console and returns the observed order, e.g. `{ order: ["1","4","3","2"] }`     |
 | GET    | `/api/exercise/cpu-heavy`         | Runs a naive, synchronous prime count up to `?limit` (default 200000), blocking the event loop for the duration                                        |
 | GET    | `/api/exercise/generic-constrain` | Validates `?input` as a number in `[0, 150]`; returns `{ ok, value }` or `{ ok, error }`                                                               |
 | GET    | `/api/exercise/file-io`           | Copies `storage/big-file.txt` via naive buffering and via `.pipe()` streams, returning both durations                                                  |

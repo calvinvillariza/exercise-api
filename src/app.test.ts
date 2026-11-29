@@ -23,6 +23,15 @@ describe("GET /healthz", () => {
   });
 });
 
+describe("GET /api/exercise/event-loop", () => {
+  it("returns sync, then microtask, then timer order", async () => {
+    const res = await request(app).get("/api/exercise/event-loop");
+
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, { order: ["1", "4", "3", "2"] });
+  });
+});
+
 describe("GET /api/exercise/generic-constrain", () => {
   it("accepts a value inside [0, 150]", async () => {
     const res = await request(app).get(
