@@ -84,3 +84,21 @@ describe("GET /api/exercise/products/:id cache-aside", () => {
     assert.equal(second.body.source, "cache");
   });
 });
+
+describe("rate limiter without a proxy (default locally)", () => {
+  it("ignores a spoofed X-Forwarded-For", async () => {
+    const url = "/api/exercise/generic-constrain?input=2";
+    const a = await request(app)
+      .get(url)
+      .set("X-Forwarded-For", "198.51.100.1");
+    const b = await request(app)
+      .get(url)
+      .set("X-Forwarded-For", "198.51.100.2");
+
+    // Same real client, so the faked header must not grant a fresh bucket.
+    assert.equal(
+      Number(b.headers["ratelimit-remaining"]),
+      Number(a.headers["ratelimit-remaining"]) - 1,
+    );
+  });
+});

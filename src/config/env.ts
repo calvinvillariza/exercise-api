@@ -67,6 +67,39 @@ export const RESOURCE_API_URL = trimSlash(
   readEnv("RESOURCE_API_URL", "http://localhost:5000"),
 );
 
+/** Express "trust proxy" setting: how many proxy hops sit in front of us.
+ * Behind a proxy, every request arrives from the proxy's IP, so without this
+ * the rate limiter would lump all visitors into one bucket. Trusting proxy
+ * headers when there is NO proxy is also wrong: clients could fake
+ * X-Forwarded-For to dodge the limit. So:
+ *  - TRUST_PROXY set → use it ("false"/"true" or a hop count like "1")
+ *  - on Render (which sets RENDER=true) → 1, its load balancer
+ *  - otherwise → false (direct connections, e.g. local dev)
+ */
+export const parseTrustProxy = (
+  value: string | undefined,
+  onRender: boolean,
+): boolean | number => {
+  if (value === undefined || value.trim() === "") return onRender ? 1 : false;
+
+  const v = value.trim().toLowerCase();
+  if (v === "false") return false;
+  if (v === "true") return true;
+
+  const hops = Number(v);
+  if (!Number.isInteger(hops) || hops < 0) {
+    throw new Error(
+      `Invalid TRUST_PROXY: "${value}" (use false, true, or a hop count)`,
+    );
+  }
+  return hops;
+};
+
+export const TRUST_PROXY = parseTrustProxy(
+  process.env.TRUST_PROXY,
+  process.env.RENDER === "true",
+);
+
 export const getMissingEnv = (): readonly MissingEnv[] => missingEnv;
 
 /** Builds the startup warning, or null when nothing is missing. Pure, so it

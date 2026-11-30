@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { formatMissingEnvWarning } from "./env";
+import { formatMissingEnvWarning, parseTrustProxy } from "./env";
 
 describe("formatMissingEnvWarning", () => {
   it("returns null when nothing is missing", () => {
@@ -30,5 +30,25 @@ describe("formatMissingEnvWarning", () => {
     );
 
     assert.match(msg ?? "", /probably wrong/);
+  });
+});
+
+describe("parseTrustProxy", () => {
+  it("defaults to 1 hop on Render and off elsewhere", () => {
+    assert.equal(parseTrustProxy(undefined, true), 1);
+    assert.equal(parseTrustProxy(undefined, false), false);
+    assert.equal(parseTrustProxy("  ", false), false);
+  });
+
+  it("accepts true/false and hop counts", () => {
+    assert.equal(parseTrustProxy("false", true), false);
+    assert.equal(parseTrustProxy("TRUE", false), true);
+    assert.equal(parseTrustProxy("2", false), 2);
+    assert.equal(parseTrustProxy("0", true), 0);
+  });
+
+  it("rejects anything else", () => {
+    assert.throws(() => parseTrustProxy("yes", false), /Invalid TRUST_PROXY/);
+    assert.throws(() => parseTrustProxy("-1", false), /Invalid TRUST_PROXY/);
   });
 });

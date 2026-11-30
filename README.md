@@ -50,6 +50,11 @@ npm test             # node:test, via tsx
 
 All `/api/exercise/*` routes are rate-limited (100 requests/minute per IP) — `cpu-heavy` and `file-io` are deliberately expensive, so this is a real abuse vector once the API is reachable publicly. `/healthz` is exempt, for use by container/orchestrator health probes.
 
+Behind a proxy, every request arrives from the proxy's IP, so the limiter needs Express's `trust proxy` setting to see real client IPs. It's controlled by `TRUST_PROXY`:
+- **On Render** (which sets `RENDER=true`): defaults to `1` (its load balancer).
+- **Elsewhere:** defaults to `false`, so a client can't fake `X-Forwarded-For` to dodge the limit.
+- **Override:** set `TRUST_PROXY` to `true`, `false`, or a hop count.
+
 ## WebSocket
 
 The HTTP server also accepts WebSocket upgrades on the same port, e.g. `ws://localhost:8686`.

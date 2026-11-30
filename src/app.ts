@@ -8,9 +8,13 @@ import rateLimit from "express-rate-limit";
 import { errorHandler } from "./middleware/errorHandler";
 import exerciseRouter from "./routes/exercise.routes";
 import { HomeController } from "./controllers/home.controller";
-import { IS_PRODUCTION } from "./config/env";
+import { IS_PRODUCTION, TRUST_PROXY } from "./config/env";
 
 const app = express();
+
+// Behind Render's load balancer, req.ip must come from X-Forwarded-For or the
+// rate limiter sees every visitor as the same IP. See TRUST_PROXY in env.ts.
+app.set("trust proxy", TRUST_PROXY);
 
 app.use(helmet());
 app.use(cors());
