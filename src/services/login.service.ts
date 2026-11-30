@@ -1,20 +1,19 @@
 import { createRemoteJWKSet } from "jose";
-import { PORT } from "../config/env";
+import {
+  IDP_BASE_URL,
+  IDP_ISSUER,
+  PUBLIC_URL,
+  RESOURCE_API_URL,
+} from "../config/env";
 
+/** URLs come from env (see config/env.ts) so the same code runs locally,
+ * in Docker Compose, and on a public host. */
 const CLIENT_ID = "sp-web-app";
-const REDIRECT_URI = `http://localhost:${PORT}/api/exercise/callback`;
-
-/** The IdP's identity — must stay this literal string since it's what the
- * IdP signs into every token's `iss` claim. Also the browser-facing address
- * for the /authorize redirect, since the browser runs outside Docker.
- */
-const IDP_ISSUER = "http://localhost:4000";
-/** Where we actually send server-to-server requests to the IdP (token
- * exchange, JWKS fetch). Same as IDP_ISSUER unless overridden — e.g. Docker
- * Compose points this at the `idp` service instead of localhost.
- */
-const IDP_BASE_URL = process.env.IDP_BASE_URL || IDP_ISSUER;
-const RESOURCE_API = process.env.RESOURCE_API_URL || "http://localhost:5000";
+/** Must also be registered on the IdP (its SP_REDIRECT_URIS). */
+const REDIRECT_URI = `${PUBLIC_URL}/api/exercise/callback`;
+const RESOURCE_API = RESOURCE_API_URL;
+/** Over https (a real deployment) the session cookie must be Secure. */
+const SECURE_COOKIES = PUBLIC_URL.startsWith("https://");
 
 const JWKS = createRemoteJWKSet(
   new URL(`${IDP_BASE_URL}/.well-known/jwks.json`),
@@ -46,4 +45,5 @@ export const LoginService = {
   JWKS,
   sessions,
   RESOURCE_API,
+  SECURE_COOKIES,
 };

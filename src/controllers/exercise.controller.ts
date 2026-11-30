@@ -476,7 +476,11 @@ const loginCallback = async (req: Request, res: Response) => {
   /** httpOnly cookie — matches the lesson from the localStorage/cookie security
    * question earlier: the access token itself never touches browser JS.
    */
-  res.cookie("session_id", sessionId, { httpOnly: true, sameSite: "lax" });
+  res.cookie("session_id", sessionId, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: LoginService.SECURE_COOKIES,
+  });
   res.redirect("/api/exercise/profile");
 };
 

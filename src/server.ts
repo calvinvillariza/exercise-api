@@ -1,8 +1,10 @@
 import * as WebSocket from "ws";
 import app from "./app";
-import { PORT } from "./config/env";
+import { PORT, warnMissingEnv } from "./config/env";
 import { EventEmitter } from "stream";
 import { WebSocketModule } from "./websocket";
+
+warnMissingEnv();
 
 const server = app.listen(PORT, () => {
   console.log(`Server running on http://localhost:${PORT}`);

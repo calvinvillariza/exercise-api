@@ -15,19 +15,55 @@ const app = express();
 app.use(express.urlencoded({ extended: true }));
 app.use(express.json());
 
-const PORT = 4000;
-const ISSUER = `http://localhost:${PORT}`;
+/** Hosts like Render assign PORT; locally it's 4000. */
+const PORT = Number(process.env.PORT) || 4000;
+/** This IdP's public URL. Signed into every token's `iss` claim, so the SP
+ * and resource API must be configured with exactly the same value. */
+const ISSUER = (
+  process.env.IDP_ISSUER ||
+  process.env.RENDER_EXTERNAL_URL || // set automatically on Render
+  `http://localhost:${PORT}`
+).replace(/\/+$/, "");
 
-const exercise_api_url = `${
-  process.env.NODE_ENV === "production"
-    ? "http://exercise-api-latest.onrender.com"
-    : "http://localhost:8686"
-}/api/exercise/callback`;
+/** Allowed redirect URIs for the SP, comma-separated. Defaults to the local
+ * API. On a public host, set e.g.
+ * SP_REDIRECT_URIS=https://exercise-api-latest.onrender.com/api/exercise/callback
+ */
+const SP_REDIRECT_URIS = (
+  process.env.SP_REDIRECT_URIS || "http://localhost:8686/api/exercise/callback"
+)
+  .split(",")
+  .map((u) => u.trim())
+  .filter(Boolean);
+
+/** Logs which env variables weren't set and what default is used instead
+ * (names and defaults only, never values). */
+const warnMissingEnv = (defaults) => {
+  const missing = Object.entries(defaults).filter(
+    ([name]) => !process.env[name] || process.env[name].trim() === "",
+  );
+  if (missing.length === 0) return;
+  const width = Math.max(...missing.map(([n]) => n.length));
+  console.warn(
+    [
+      `[env] ${missing.length} environment variable(s) not set:`,
+      ...missing.map(([n, d]) => `  - ${n.padEnd(width)}  → using default: ${d}`),
+      "[env] Fine for local development. On a host, set them (see .env.example).",
+    ].join("\n"),
+  );
+};
+
+warnMissingEnv({
+  PORT: String(PORT),
+  // RENDER_EXTERNAL_URL counts as set for the issuer on Render.
+  ...(process.env.RENDER_EXTERNAL_URL ? {} : { IDP_ISSUER: ISSUER }),
+  SP_REDIRECT_URIS: SP_REDIRECT_URIS.join(","),
+});
 
 /** Registered clients (in a real IdP, these are configured per-app) */
 const REGISTERED_CLIENTS = {
   "sp-web-app": {
-    redirectUris: [exercise_api_url],
+    redirectUris: SP_REDIRECT_URIS,
   },
 };
 
@@ -214,6 +250,7 @@ app.get("/.well-known/jwks.json", (req, res) => {
 setupKeys().then(() => {
   app.listen(PORT, () => {
     console.log(`mock IdP running at ${ISSUER}`);
-    console.log(`JWKS available at ${ISSUER}/.well-known/jwks.json\n`);
+    console.log(`JWKS available at ${ISSUER}/.well-known/jwks.json`);
+    console.log(`Allowed redirect URIs: ${SP_REDIRECT_URIS.join(", ")}\n`);
   });
 });

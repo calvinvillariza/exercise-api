@@ -103,6 +103,31 @@ node external/resource-api-server.js
 npm run dev
 ```
 
+### Configuration (env)
+
+Every SSO URL comes from env and defaults to the local setup, so local runs need nothing set (see [`.env.example`](.env.example)):
+
+At startup, the API and both mock services each log an `[env]` warning listing any variable that isn't set and the default used instead. With `NODE_ENV=production`, the API warns that those localhost defaults are probably wrong.
+
+| Service | Variable | Default | Purpose |
+| --- | --- | --- | --- |
+| exercise-api | `PUBLIC_URL` | `RENDER_EXTERNAL_URL`, else `http://localhost:$PORT` | This API's public URL; the redirect URI is `<PUBLIC_URL>/api/exercise/callback`. Over `https` the session cookie is also `Secure` |
+| exercise-api | `IDP_ISSUER` | `http://localhost:4000` | The IdP's public URL; must equal the IdP's own `IDP_ISSUER` |
+| exercise-api | `IDP_BASE_URL` | `IDP_ISSUER` | Server-to-server IdP address (Docker Compose: `http://idp:4000`) |
+| exercise-api | `RESOURCE_API_URL` | `http://localhost:5000` | Mock resource API |
+| idp-server.js | `IDP_ISSUER` | `RENDER_EXTERNAL_URL`, else `http://localhost:$PORT` | Signed into every token's `iss` |
+| idp-server.js | `SP_REDIRECT_URIS` | `http://localhost:8686/api/exercise/callback` | Comma-separated allowed redirect URIs |
+| resource-api-server.js | `IDP_ISSUER`, `IDP_BASE_URL` | as above | Which IdP's tokens to trust |
+| both mocks | `PORT` | `4000` / `5000` | Hosts like Render assign this |
+
+**Hosting the demo (e.g. Render).** Deploy the two mock services from the Dockerfile's `mocks` stage, each with its own start command (`node external/idp-server.js` / `node external/resource-api-server.js`), then set:
+
+- IdP: `SP_REDIRECT_URIS=https://<api>.onrender.com/api/exercise/callback`
+- resource API: `IDP_ISSUER=https://<idp>.onrender.com`
+- exercise-api: `IDP_ISSUER=https://<idp>.onrender.com`, `RESOURCE_API_URL=https://<resource-api>.onrender.com`
+
+The mock IdP generates a new signing key on every start. If it restarts (for example, after Render's free tier puts it to sleep), anyone logged in has to log in again.
+
 ## Docker
 
 ### Production image
