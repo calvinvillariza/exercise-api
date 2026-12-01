@@ -26,8 +26,12 @@ ENV NODE_ENV=production
 COPY package*.json ./
 RUN npm ci --omit=dev
 COPY --from=build /app/dist ./dist
-COPY storage ./storage
 COPY README.md ./
+# storage/ is gitignored, so generate the file-io demo input at build time.
+# chown so the app (running as `node`) can write the copies next to it.
+COPY scripts/generate-big-file.mjs ./scripts/
+COPY storage ./storage
+RUN node scripts/generate-big-file.mjs && chown -R node:node storage
 
 EXPOSE 8686
 USER node
