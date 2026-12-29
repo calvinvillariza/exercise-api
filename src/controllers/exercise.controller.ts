@@ -227,7 +227,7 @@ const getFileIo = async (req: Request, res: Response) => {
  *    returns immediately with `source: "cache"` — no DB call, no simulated
  *    `DB_LATENCY_MS` (2000ms) delay from `DB_Product.getProductById`.
  * 2. On a miss, the product is fetched from the DB (paying the full
- *    latency), then written into the cache with a 10s TTL via `cache.set`
+ *    latency), then written into the cache with a 30s TTL via `cache.set`
  *    before the response is sent with `source: "db"`.
  * 3. Because the cache is a plain in-memory `Map` (see `../cache`), it is
  *    process-local: it will not be shared across multiple app instances, and
@@ -261,7 +261,7 @@ const getProduct = async (req: Request, res: Response) => {
 
   if (!product) return res.status(404).json({ error: "not found" });
 
-  cache.set(cache_key, product, 10_000);
+  cache.set(cache_key, product, 30_000);
   console.log(
     `[CACHE MISS] product ${id} fetched from DB in ${Date.now() - start}ms, now cached`,
   );
@@ -282,7 +282,7 @@ const getProduct = async (req: Request, res: Response) => {
  * rather than serving the old cached value for up to its remaining TTL.
  *
  * Skipping this invalidation step is a classic cause of stale-read bugs:
- * without it, a client could keep seeing pre-update data for up to 10s (the
+ * without it, a client could keep seeing pre-update data for up to 30s (the
  * TTL set in `getProduct`) after a successful write.
  */
 const updateProduct = async (req: Request, res: Response) => {

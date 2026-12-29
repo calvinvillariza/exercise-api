@@ -18,7 +18,7 @@ const getProductById = async (id: number) => {
   console.log(`DB CALL #${callCount} for product ${id}`);
   await delay(DB_LATENCY_MS);
 
-  const product = products[id];
+  const product = products.find((p) => p.id === id);
 
   return product ? { ...product } : null;
 };
@@ -26,16 +26,14 @@ const getProductById = async (id: number) => {
 const updateDirectly = async (id: number, changes: Product) => {
   await delay(DB_LATENCY_MS);
 
-  const product = products[id];
+  const index = products.findIndex((p) => p.id === id);
 
-  if (!product) throw new Error("Product does not exist");
+  if (index === -1) throw new Error("Product does not exist");
 
-  products[id] = {
-    ...product,
-    ...changes,
-  };
+  // `id` goes last so a request body can't change which product this is.
+  products[index] = { ...products[index], ...changes, id };
 
-  return { ...products[id] };
+  return { ...products[index] };
 };
 
 export const DB_Product = {

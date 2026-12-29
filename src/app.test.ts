@@ -82,6 +82,12 @@ describe("GET /api/exercise/products/:id cache-aside", () => {
     const second = await request(app).get(`/api/exercise/products/${id}`);
     assert.equal(second.status, 200);
     assert.equal(second.body.source, "cache");
+
+    const dump = await request(app).get("/api/exercise/cache/debug-dump");
+    const entry = dump.body.find(
+      (e: { key: string }) => e.key === `product_${id}`,
+    );
+    assert.ok(entry.msRemaining > 25_000 && entry.msRemaining <= 30_000);
   });
 });
 
