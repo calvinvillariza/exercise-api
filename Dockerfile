@@ -8,12 +8,12 @@ ENV NODE_ENV=development
 EXPOSE 8686
 CMD ["npm", "run", "dev"]
 
-# Mock IdP + resource API for the SSO demo. Pick which one runs via the
+# Mock IdP + resource API (SSO demo) and mock Salesforce. Pick which one runs via the
 # command (docker-compose.dev.yml) or the host's start command, e.g.
 # `node external/idp-server.js` / `node external/resource-api-server.js`.
 FROM deps AS mocks
 COPY external ./external
-EXPOSE 4000 5000
+EXPOSE 4000 4100 5000
 
 FROM deps AS build
 COPY tsconfig.json tsconfig.build.json ./

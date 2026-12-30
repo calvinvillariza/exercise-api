@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { ExerciseController } from "../controllers/exercise.controller";
+import salesforceRouter from "./salesforce.routes";
 
 const exerciseRouter = Router();
 
@@ -18,5 +19,6 @@ exerciseRouter.post("/login", ExerciseController.login);
 exerciseRouter.get("/callback", ExerciseController.loginCallback);
 exerciseRouter.get("/profile", ExerciseController.getProfile);
 exerciseRouter.get("/logout", ExerciseController.logout);
+exerciseRouter.use("/salesforce", salesforceRouter);
 
 export default exerciseRouter;

@@ -46,6 +46,7 @@ npm test             # node:test, via tsx
 | GET    | `/api/exercise/callback`          | OIDC redirect target: exchanges the auth code for tokens, verifies the ID token against the IdP's JWKS, and sets an httpOnly `session_id` cookie       |
 | GET    | `/api/exercise/profile`           | Protected page: reads the session cookie, calls the mock resource API with the stored access token, and renders the result                            |
 | GET    | `/api/exercise/logout`            | Clears the session cookie                                                                                                                               |
+| GET    | `/api/exercise/salesforce/status` | Connects to Salesforce (or the mock) and returns the remaining daily API quota; cached for 30s. Responds `502` with `{ connected: false, error }` on failure |
 | GET    | `/storage/<filename>`             | Serves static files placed in the `storage/` directory                                                                                                 |
 
 All `/api/exercise/*` routes are rate-limited (100 requests/minute per IP) — `cpu-heavy` and `file-io` are deliberately expensive, so this is a real abuse vector once the API is reachable publicly. `/healthz` is exempt, for use by container/orchestrator health probes.
@@ -133,6 +134,31 @@ At startup, the API and both mock services each log an `[env]` warning listing a
 
 The mock IdP generates a new signing key on every start. If it restarts (for example, after Render's free tier puts it to sleep), anyone logged in has to log in again.
 
+## Salesforce demo
+
+`GET /api/exercise/salesforce/status` connects to Salesforce server-to-server, using the OAuth 2.0 client credentials flow (no user or browser involved). By default it talks to a mock, `external/salesforce-server.js`, on port 4100:
+
+```bash
+node external/salesforce-server.js
+npm run dev
+curl http://localhost:8686/api/exercise/salesforce/status
+```
+
+What `src/services/salesforce.service.ts` demonstrates:
+
+- **Token reuse:** one token serves every request, and concurrent requests without a token share a single token call.
+- **Refresh on 401:** the token response doesn't say when it expires, so a `401` triggers one new token and one retry. To see it, run `curl -X POST http://localhost:4100/mock/expire-tokens`, wait 30s for the cached status to expire, and call the endpoint again.
+- **Token privacy:** the token stays out of the shared cache, because `/cache/debug-dump` is public.
+
+To use a real org, set these (see [`.env.example`](.env.example)):
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `SF_LOGIN_URL` | `http://localhost:4100` | The org's My Domain URL |
+| `SF_CLIENT_ID` | `mock-client-id` | External Client App consumer key |
+| `SF_CLIENT_SECRET` | `mock-client-secret` | External Client App consumer secret |
+| `SF_API_VERSION` | `v66.0` | REST API version |
+
 ## Docker
 
 ### Production image
@@ -188,6 +214,8 @@ src/
   middleware/errorHandler.ts  # centralized error handler
   routes/                     # route definitions
   services/login.service.ts   # SSO demo: PKCE/nonce tracking + in-memory sessions for the OIDC flow
+  services/salesforce.service.ts # Salesforce client: token reuse, refresh on 401
+  salesforce.test.ts           # runs the client and route against the mock Salesforce
   services/note.service.ts    # collaborative notes: idempotent, optimistic-concurrency save + broadcast
   types/note.ts                # Note type as a discriminated union (synced/dirty/saving/conflict/error)
   types/order.ts               # Order type as a discriminated union
