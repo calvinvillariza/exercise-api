@@ -7,7 +7,7 @@ import {
 import { escapeSoqlLike } from "../helpers/soql.helper";
 import { mapResult } from "../helpers/result.helper";
 import { Inflight } from "../in-flight";
-import { Lead } from "../types/lead";
+import { Lead, NewLead } from "../types/lead";
 import { Result } from "../types/result";
 
 const TIMEOUT_MS = 10_000;
@@ -44,7 +44,8 @@ const fetchJson = async (
       ...init,
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    const body: unknown = await res.json();
+    const text = await res.text();
+    const body: unknown = text ? JSON.parse(text) : null;
 
     return { ok: true, value: { status: res.status, ok: res.ok, body } };
   } catch (err) {
@@ -106,9 +107,16 @@ export const createSalesforceClient = (config: SalesforceConfig) => {
           requestSession,
         );
 
-  /** GETs a path under /services/data/<version>. Token responses carry no
+  /** Calls a path under /services/data/<version>. Token responses carry no
    * expiry, so a 401 is how we learn the token died: refresh, retry ONCE. */
-  const get = async <T>(path: string): Promise<Result<T, SalesforceError>> => {
+  const request = async <T>(
+    path: string,
+    init: {
+      method?: string;
+      headers?: Record<string, string>;
+      body?: string;
+    } = {},
+  ): Promise<Result<T, SalesforceError>> => {
     for (let attempt = 1; ; attempt++) {
       const current = await getSession();
       if (!current.ok) return current;
@@ -116,12 +124,18 @@ export const createSalesforceClient = (config: SalesforceConfig) => {
       const used = current.value;
       const res = await fetchJson(
         `${used.instanceUrl}/services/data/${config.apiVersion}${path}`,
-        { headers: { Authorization: `Bearer ${used.accessToken}` } },
+        {
+          ...init,
+          headers: {
+            ...init.headers,
+            Authorization: `Bearer ${used.accessToken}`,
+          },
+        },
       );
       if (!res.ok) return res;
       if (res.value.ok) return { ok: true, value: res.value.body as T };
 
-      const detail = `GET ${path} failed (${res.value.status}): ${JSON.stringify(res.value.body)}`;
+      const detail = `${init.method ?? "GET"} ${path} failed (${res.value.status}): ${JSON.stringify(res.value.body)}`;
 
       if (res.value.status !== 401)
         return { ok: false, error: { kind: "api", detail } };
@@ -136,7 +150,9 @@ export const createSalesforceClient = (config: SalesforceConfig) => {
   /** Cheapest useful authenticated call: proves the connection works and shows
    * how much of the daily API quota is left. */
   const getLimits = () =>
-    get<{ DailyApiRequests: { Max: number; Remaining: number } }>("/limits");
+    request<{ DailyApiRequests: { Max: number; Remaining: number } }>(
+      "/limits",
+    );
 
   /** The newest leads, optionally only those whose company contains `company`.
    * Fields are listed explicitly: SOQL has no `SELECT *`. */
@@ -147,7 +163,7 @@ export const createSalesforceClient = (config: SalesforceConfig) => {
       ? ` WHERE Company LIKE '%${escapeSoqlLike(company)}%'`
       : "";
     const soql = `SELECT Id, Name, Company, Status FROM Lead${where} ORDER BY CreatedDate DESC LIMIT ${MAX_LEADS}`;
-    const result = await get<{ records: LeadRecord[] }>(
+    const result = await request<{ records: LeadRecord[] }>(
       `/query?${new URLSearchParams({ q: soql })}`,
     );
 
@@ -161,7 +177,46 @@ export const createSalesforceClient = (config: SalesforceConfig) => {
     );
   };
 
-  return { getLimits, getLeads };
+  /** How many demo requests were created since `since`, not counting
+   * `exceptRequestId` (must be a validated UUID). */
+  const countDemoRequests = async (
+    since: Date,
+    exceptRequestId?: string,
+  ): Promise<Result<number, SalesforceError>> => {
+    const except = exceptRequestId
+      ? ` AND External_Id__c != '${exceptRequestId}'`
+      : "";
+    const soql = `SELECT COUNT() FROM Lead WHERE External_Id__c != null AND CreatedDate >= ${since.toISOString()}${except}`;
+    const result = await request<{ totalSize: number }>(
+      `/query?${new URLSearchParams({ q: soql })}`,
+    );
+
+    return mapResult(result, ({ totalSize }) => totalSize);
+  };
+
+  /** Upsert by External ID: creates the lead, or updates it if this requestId
+   * was already saved. That makes a retry safe even after a timeout, when we
+   * can't know whether the first attempt went through. */
+  const upsertLead = (lead: NewLead) =>
+    request<{ created: boolean }>(
+      `/sobjects/Lead/External_Id__c/${lead.requestId}`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          // Duplicate rules compare names, so two visitors called "Sam Lee"
+          // could be refused. Our requestId already handles real duplicates.
+          "Sforce-Duplicate-Rule-Header": "allowSave=true",
+        },
+        body: JSON.stringify({
+          FirstName: lead.firstName || null,
+          LastName: lead.lastName,
+          Company: lead.company,
+        }),
+      },
+    );
+
+  return { getLimits, getLeads, countDemoRequests, upsertLead };
 };
 
 export const SalesforceService = createSalesforceClient({

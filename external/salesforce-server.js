@@ -13,6 +13,7 @@ const crypto = require("crypto");
 const app = express();
 
 app.use(express.urlencoded({ extended: true })); // OAuth token requests are form-encoded
+app.use(express.json());
 
 /** Hosts like Render assign PORT; locally it's 4100. PORT=0 picks a free port (tests). */
 const PORT = process.env.PORT ? Number(process.env.PORT) : 4100;
@@ -102,13 +103,28 @@ const LEADS = [
 const LEAD_QUERY =
   /^SELECT Id, Name, Company, Status FROM Lead(?: WHERE Company LIKE '%((?:[^'\\]|\\.)*)%')? ORDER BY CreatedDate DESC LIMIT (\d+)$/;
 
+/** The other supported query: demo requests created since a time. */
+const COUNT_QUERY =
+  /^SELECT COUNT\(\) FROM Lead WHERE External_Id__c != null AND CreatedDate >= (\S+)(?: AND External_Id__c != '([0-9a-f-]+)')?$/;
+
 app.get("/services/data/:version/query", requireToken, (req, res) => {
+  const count = COUNT_QUERY.exec(String(req.query.q ?? ""));
+  if (count) {
+    const totalSize = LEADS.filter(
+      (l) =>
+        l.External_Id__c &&
+        l.External_Id__c !== count[2] &&
+        l.createdAt >= Date.parse(count[1]),
+    ).length;
+    return res.json({ totalSize, done: true, records: [] });
+  }
+
   const match = LEAD_QUERY.exec(String(req.query.q ?? ""));
 
   if (!match)
     return res.status(400).json([
       {
-        message: "unexpected token (this mock supports only the Lead query)",
+        message: "unexpected token (this mock supports only exercise-api's queries)",
         errorCode: "MALFORMED_QUERY",
       },
     ]);
@@ -122,11 +138,57 @@ app.get("/services/data/:version/query", requireToken, (req, res) => {
         type: "Lead",
         url: `/services/data/${req.params.version}/sobjects/Lead/${lead.Id}`,
       },
-      ...lead,
+      Id: lead.Id,
+      Name: lead.Name,
+      Company: lead.Company,
+      Status: lead.Status,
     }));
 
   res.json({ totalSize: records.length, done: true, records });
 });
+
+/** Upsert by External ID: 201 when created, 200 when it already existed. */
+app.patch(
+  "/services/data/:version/sobjects/Lead/External_Id__c/:externalId",
+  requireToken,
+  (req, res) => {
+    const { FirstName, LastName, Company } = req.body ?? {};
+
+    if (!LastName || !Company)
+      return res.status(400).json([
+        {
+          message: "Required fields are missing: [LastName, Company]",
+          errorCode: "REQUIRED_FIELD_MISSING",
+          fields: ["LastName", "Company"],
+        },
+      ]);
+
+    const { externalId } = req.params;
+    const values = {
+      Name: [FirstName, LastName].filter(Boolean).join(" "),
+      Company,
+    };
+    let lead = LEADS.find((l) => l.External_Id__c === externalId);
+    const created = !lead;
+
+    if (lead) {
+      Object.assign(lead, values);
+    } else {
+      lead = {
+        Id: `00Q${String(LEADS.length + 1).padStart(12, "0")}AAA`,
+        ...values,
+        Status: "Open - Not Contacted",
+        External_Id__c: externalId,
+        createdAt: Date.now(),
+      };
+      LEADS.unshift(lead);
+    }
+
+    res
+      .status(created ? 201 : 200)
+      .json({ id: lead.Id, success: true, errors: [], created });
+  },
+);
 
 /** Mock-only: expires every token, to watch exercise-api recover from a 401. */
 app.post("/mock/expire-tokens", (req, res) => {

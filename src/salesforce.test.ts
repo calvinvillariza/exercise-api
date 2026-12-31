@@ -1,6 +1,7 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { ChildProcess, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Express } from "express";
 import request from "supertest";
@@ -66,6 +67,8 @@ before(async () => {
   process.env.SF_CLIENT_ID = credentials.clientId;
   process.env.SF_CLIENT_SECRET = credentials.clientSecret;
   process.env.SF_API_VERSION = config.apiVersion;
+  // Lets a test act as several visitors through X-Forwarded-For.
+  process.env.TRUST_PROXY = "1";
 
   ({ createSalesforceClient: createClient } =
     await import("./services/salesforce.service"));
@@ -219,5 +222,105 @@ describe("GET /api/exercise/salesforce/leads", () => {
 
     assert.equal(statuses[10], 429);
     assert.equal((await request(app).get(url)).status, 200);
+  });
+});
+
+describe("POST /api/exercise/salesforce/leads", () => {
+  const url = "/api/exercise/salesforce/leads";
+  const newLead = () => ({
+    requestId: randomUUID(),
+    firstName: "Test",
+    lastName: "Visitor",
+    company: "Example Ltd",
+  });
+  const post = (body: object, ip: string) =>
+    request(app).post(url).set("X-Forwarded-For", ip).send(body);
+  const limits = async (ip: string) =>
+    (await request(app).get(`${url}/limits`).set("X-Forwarded-For", ip)).body;
+
+  it("creates a lead, shows it at once, and reports what's left", async () => {
+    const ip = "198.51.100.1";
+    const before = await limits(ip);
+    assert.equal(before.limits.visitor.remaining, 5);
+    assert.equal(before.limits.daily.remaining, 20);
+    assert.match(before.notice, /made-up/);
+
+    await request(app).get(url); // fill the list cache
+    const res = await post(newLead(), ip);
+    assert.equal(res.status, 201);
+    assert.equal(res.body.created, true);
+    assert.equal(res.body.limits.visitor.remaining, 4);
+    assert.equal(res.body.limits.daily.remaining, 19);
+
+    const list = await request(app).get(url);
+    assert.equal(list.body.leads[0].name, "Test Visitor");
+    assert.deepEqual((await limits(ip)).limits, res.body.limits);
+  });
+
+  it("does not create a duplicate on retry or double-click", async () => {
+    const ip = "198.51.100.2";
+    const lead = newLead();
+    const start = (await limits(ip)).limits.daily.remaining;
+
+    await Promise.all([post(lead, ip), post(lead, ip)]);
+    const retry = await post(lead, ip);
+
+    assert.equal(retry.status, 200);
+    assert.equal(retry.body.created, false);
+    assert.equal((await limits(ip)).limits.daily.remaining, start - 1);
+  });
+
+  it("rejects bad input without using up the visitor's limit", async () => {
+    const ip = "198.51.100.3";
+    const bad = [
+      {},
+      { ...newLead(), requestId: "x' OR Name != '" },
+      { ...newLead(), lastName: "  " },
+      { ...newLead(), company: ["a"] },
+      { ...newLead(), lastName: "a".repeat(81) },
+    ];
+
+    for (const body of bad) {
+      const res = await post(body, ip);
+      assert.equal(res.status, 400);
+      assert.equal(res.body.error, "invalid_input");
+    }
+    assert.equal((await limits(ip)).limits.visitor.remaining, 5);
+  });
+
+  it("tells a visitor who hits the hourly limit when to try again", async () => {
+    const ip = "198.51.100.4";
+    const lead = newLead();
+    for (let i = 0; i < 5; i++) assert.ok((await post(lead, ip)).ok);
+
+    const blocked = await post(lead, ip);
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.body.error, "visitor_limit");
+    assert.match(blocked.body.message, /5 demo requests per hour.*60 minute/);
+    assert.ok(Number(blocked.headers["retry-after"]) > 0);
+    assert.equal((await limits(ip)).limits.visitor.remaining, 0);
+
+    assert.equal((await limits("198.51.100.5")).limits.visitor.remaining, 5);
+  });
+
+  it("stops at the daily limit, but still accepts a retry", async () => {
+    const client = createClient(config);
+    const lead = newLead();
+    assert.equal((await post(lead, "198.51.100.6")).status, 201);
+
+    const midnight = new Date();
+    midnight.setUTCHours(0, 0, 0, 0);
+    const count = await client.countDemoRequests(midnight);
+    assert.ok(count.ok);
+    for (let i = count.value; i < 20; i++)
+      assert.ok((await client.upsertLead(newLead())).ok);
+
+    const blocked = await post(newLead(), "198.51.100.6");
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.body.error, "daily_limit");
+    assert.equal(blocked.body.limits.daily.remaining, 0);
+    assert.ok(Number(blocked.headers["retry-after"]) > 0);
+
+    assert.equal((await post(lead, "198.51.100.6")).status, 200);
   });
 });
