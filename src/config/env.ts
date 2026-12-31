@@ -80,6 +80,11 @@ export const SF_CLIENT_SECRET = readEnv(
 );
 export const SF_API_VERSION = readEnv("SF_API_VERSION", "v66.0");
 
+/** Same for every org, so it isn't reported as missing. EU-hosted orgs may use
+ * api.deu.pubsub.salesforce.com:7443. */
+export const SF_PUBSUB_ENDPOINT =
+  process.env.SF_PUBSUB_ENDPOINT?.trim() || "api.pubsub.salesforce.com:7443";
+
 /** Express "trust proxy" setting: how many proxy hops sit in front of us.
  * Behind a proxy, every request arrives from the proxy's IP, so without this
  * the rate limiter would lump all visitors into one bucket. Trusting proxy

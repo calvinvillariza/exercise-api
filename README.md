@@ -156,9 +156,12 @@ What `src/services/salesforce.service.ts` demonstrates:
 - **Quota protection:** the plain list is cached, and searches have their own tighter rate limit, because every search uses up daily API quota.
 - **Safe retries:** `POST /leads` upserts by an External ID (the client's `requestId`), so a retry after a timeout updates the same Lead instead of adding another.
 - **Visible limits:** 5 demo requests per hour per visitor, and 20 per UTC day for everyone. `GET /leads/limits` shows what's left, every successful `POST` repeats it, and a `429` says when to try again. The daily count is read from Salesforce, so a restart doesn't reset it.
+- **Live updates:** `src/services/leadStream.service.ts` subscribes to Lead changes (Change Data Capture) through Salesforce's gRPC Pub/Sub API. Browsers that send `{ "type": "watch-leads" }` over the WebSocket get `leads-live` and `leads-changed` messages, then reload the list. Messages carry no lead data. After a disconnect it reconnects and pages reload, so no replay position has to be stored.
 - **Token privacy:** the token stays out of the shared cache, because `/cache/debug-dump` is public.
 
 `POST /leads` needs a custom field on Lead in the org: type **Text(36)**, API name `External_Id__c`, with **Unique** and **External ID** ticked.
+
+Live updates need a real org, with **Lead** selected under Setup → **Change Data Capture**. They stay off when using the mock.
 
 To use a real org, set these (see [`.env.example`](.env.example)):
 
@@ -168,6 +171,7 @@ To use a real org, set these (see [`.env.example`](.env.example)):
 | `SF_CLIENT_ID` | `mock-client-id` | External Client App consumer key |
 | `SF_CLIENT_SECRET` | `mock-client-secret` | External Client App consumer secret |
 | `SF_API_VERSION` | `v66.0` | REST API version |
+| `SF_PUBSUB_ENDPOINT` | `api.pubsub.salesforce.com:7443` | Pub/Sub API address for live updates |
 
 ### Resetting the demo
 
@@ -230,6 +234,9 @@ src/
   helpers/result.helper.test.ts
   helpers/lead.helper.ts       # validates a demo request
   middleware/leadLimits.ts     # demo-request, reset and search limits, and what visitors are told
+  services/leadStream.service.ts # gRPC subscription to Lead changes, reconnects by itself
+  services/leadWatch.service.ts # tells watching browsers that leads changed
+  leads-cache.ts               # lead caching that never keeps a list from before a change
   helpers/soql.helper.ts      # escapes user text for SOQL LIKE
   types/lead.ts                # Lead as returned by our API
   in-flight.ts                 # request coalescing (single-flight)

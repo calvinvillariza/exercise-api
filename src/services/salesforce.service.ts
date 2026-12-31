@@ -37,7 +37,12 @@ const DELETE_BATCH = 200;
  * org's storage can hold. */
 const MAX_DELETE_BATCHES = 10;
 
-type Session = { accessToken: string; instanceUrl: string };
+/** `orgId` is needed only by the Pub/Sub API. */
+export type Session = {
+  accessToken: string;
+  instanceUrl: string;
+  orgId: string;
+};
 type JsonResponse = { status: number; ok: boolean; body: unknown };
 
 const fetchJson = async (
@@ -82,6 +87,7 @@ export const createSalesforceClient = (config: SalesforceConfig) => {
     const body = res.value.body as {
       access_token?: string;
       instance_url?: string;
+      id?: string;
       error?: string;
       error_description?: string;
     };
@@ -99,6 +105,8 @@ export const createSalesforceClient = (config: SalesforceConfig) => {
     session = {
       accessToken: body.access_token,
       instanceUrl: body.instance_url,
+      // `id` is a URL: https://login.salesforce.com/id/<org id>/<user id>
+      orgId: body.id?.split("/id/")[1]?.split("/")[0] ?? "",
     };
     return { ok: true, value: session };
   };
@@ -111,6 +119,11 @@ export const createSalesforceClient = (config: SalesforceConfig) => {
           `salesforce-token:${config.loginUrl}:${config.clientId}`,
           requestSession,
         );
+
+  /** Forgets a token that was refused, unless a fresh one already replaced it. */
+  const dropSession = (used: Session) => {
+    if (session === used) session = undefined;
+  };
 
   /** Calls a path under /services/data/<version>. Token responses carry no
    * expiry, so a 401 is how we learn the token died: refresh, retry ONCE. */
@@ -145,9 +158,7 @@ export const createSalesforceClient = (config: SalesforceConfig) => {
       if (res.value.status !== 401)
         return { ok: false, error: { kind: "api", detail } };
 
-      // Only drop the token that failed: a concurrent request may already
-      // have replaced it with a fresh one.
-      if (session === used) session = undefined;
+      dropSession(used);
       if (attempt === 2) return { ok: false, error: { kind: "auth", detail } };
     }
   };
@@ -257,6 +268,8 @@ export const createSalesforceClient = (config: SalesforceConfig) => {
   };
 
   return {
+    getSession,
+    dropSession,
     getLimits,
     getLeads,
     countDemoRequests,

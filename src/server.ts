@@ -1,7 +1,16 @@
+import * as grpc from "@grpc/grpc-js";
 import * as WebSocket from "ws";
 import app from "./app";
-import { PORT, warnMissingEnv } from "./config/env";
+import {
+  PORT,
+  SF_LOGIN_URL,
+  SF_PUBSUB_ENDPOINT,
+  warnMissingEnv,
+} from "./config/env";
 import { EventEmitter } from "stream";
+import { createLeadStream } from "./services/leadStream.service";
+import { LeadWatch } from "./services/leadWatch.service";
+import { SalesforceService } from "./services/salesforce.service";
 import { WebSocketModule } from "./websocket";
 
 warnMissingEnv();
@@ -19,9 +28,23 @@ const { stop: stopWebSocket } = WebSocketModule.runWebSocket(
   PORT,
 );
 
+const leadStream = createLeadStream({
+  endpoint: SF_PUBSUB_ENDPOINT,
+  credentials: grpc.credentials.createSsl(),
+  getSession: SalesforceService.getSession,
+  dropSession: SalesforceService.dropSession,
+  onChange: LeadWatch.onChange,
+  onLive: LeadWatch.onLive,
+});
+
+// The mock (plain http) has no Pub/Sub API, so live updates need a real org.
+if (SF_LOGIN_URL.startsWith("https://")) leadStream.start();
+else console.log("[lead-stream] off: SF_LOGIN_URL is not a real org");
+
 const shutdown = (signal: string) => {
   console.log(`${signal} received: closing server gracefully`);
 
+  leadStream.stop();
   stopWebSocket();
 
   wss.close(() => {

@@ -3,6 +3,7 @@ import { cache } from "../cache";
 import { SF_API_VERSION } from "../config/env";
 import { parseNewLead } from "../helpers/lead.helper";
 import { Inflight } from "../in-flight";
+import { LeadsCache } from "../leads-cache";
 import {
   currentDay,
   DAILY_LIMIT,
@@ -18,11 +19,7 @@ import { NewLead } from "../types/lead";
 
 const STATUS_KEY = "salesforce_status";
 const STATUS_TTL_MS = 30_000;
-const LEADS_KEY = "salesforce_leads";
-const LEADS_TTL_MS = 30_000;
 const MAX_COMPANY_LENGTH = 50;
-const DAILY_USED_KEY = "salesforce_demo_requests_today";
-const DAILY_USED_TTL_MS = 30_000;
 const NOTICE =
   "This is a public demo. Please use made-up details: anyone can see the name and company you enter.";
 
@@ -75,29 +72,30 @@ const getLeads = async (req: Request, res: Response) => {
     });
 
   if (!company) {
-    const cached = cache.get(LEADS_KEY);
+    const cached = LeadsCache.get("list");
     if (cached) return res.status(200).json({ leads: cached, source: "cache" });
   }
 
-  const result = await Inflight.coalesce(`${LEADS_KEY}:${company}`, () =>
-    SalesforceService.getLeads(company),
-  );
+  const result = company
+    ? await Inflight.coalesce(`salesforce_search:${company}`, () =>
+        SalesforceService.getLeads(company),
+      )
+    : await LeadsCache.load("list", () => SalesforceService.getLeads());
 
   if (!result.ok) {
     logFailure(result.error);
     return res.status(502).json({ error: result.error.kind });
   }
 
-  if (!company) cache.set(LEADS_KEY, result.value, LEADS_TTL_MS);
   res.status(200).json({ leads: result.value, source: "salesforce" });
 };
 
 /** Lets the form show the limits BEFORE a visitor submits anything. */
 const getLeadLimits = async (req: Request, res: Response) => {
-  let used: number | undefined = cache.get(DAILY_USED_KEY);
+  let used: number | undefined = LeadsCache.get("used");
 
   if (used === undefined) {
-    const count = await Inflight.coalesce(DAILY_USED_KEY, () =>
+    const count = await LeadsCache.load("used", () =>
       SalesforceService.countDemoRequests(currentDay().start),
     );
 
@@ -107,7 +105,6 @@ const getLeadLimits = async (req: Request, res: Response) => {
     }
 
     used = count.value;
-    cache.set(DAILY_USED_KEY, used, DAILY_USED_TTL_MS);
   }
 
   res.status(200).json({
@@ -176,8 +173,7 @@ const createLead = async (req: Request, res: Response) => {
   if (!saved.ok) return unavailable(saved.error);
 
   // Show the new lead and count right away instead of after the TTL.
-  cache.invalidate(LEADS_KEY);
-  cache.invalidate(DAILY_USED_KEY);
+  LeadsCache.invalidate();
 
   const { created } = saved.value;
   res.status(created ? 201 : 200).json({
@@ -201,8 +197,7 @@ const reset = async (req: Request, res: Response) => {
   );
 
   // Even a failed reset may have deleted some leads, so always drop the caches.
-  cache.invalidate(LEADS_KEY);
-  cache.invalidate(DAILY_USED_KEY);
+  LeadsCache.invalidate();
 
   if (!result.ok) {
     logFailure(result.error);

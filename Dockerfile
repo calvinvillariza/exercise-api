@@ -27,6 +27,8 @@ COPY package*.json ./
 RUN npm ci --omit=dev
 COPY --from=build /app/dist ./dist
 COPY README.md ./
+# Read at runtime by the Pub/Sub (gRPC) client; tsc only emits .js.
+COPY proto ./proto
 # storage/ is gitignored, so generate the file-io demo input at build time.
 # chown so the app (running as `node`) can write the copies next to it.
 COPY scripts/generate-big-file.mjs ./scripts/

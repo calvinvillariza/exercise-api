@@ -57,6 +57,7 @@ app.post("/services/oauth2/token", (req, res) => {
     access_token: accessToken,
     instance_url:
       process.env.RENDER_EXTERNAL_URL || `${req.protocol}://${req.get("host")}`,
+    id: "https://login.salesforce.com/id/00D000000000000AAA/005000000000000AAA",
     token_type: "Bearer",
     scope: "api",
     issued_at: String(Date.now()),
