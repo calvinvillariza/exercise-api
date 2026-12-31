@@ -31,6 +31,11 @@ export type SalesforceError = {
 type LeadRecord = { Id: string; Name: string; Company: string; Status: string };
 
 const MAX_LEADS = 20;
+/** Salesforce deletes at most 200 records per call. */
+const DELETE_BATCH = 200;
+/** Stops a reset from running forever; 2,000 leads is about all a Developer
+ * org's storage can hold. */
+const MAX_DELETE_BATCHES = 10;
 
 type Session = { accessToken: string; instanceUrl: string };
 type JsonResponse = { status: number; ok: boolean; body: unknown };
@@ -216,7 +221,48 @@ export const createSalesforceClient = (config: SalesforceConfig) => {
       },
     );
 
-  return { getLimits, getLeads, countDemoRequests, upsertLead };
+  /** Deletes the leads created through this API, and only those: they're the
+   * ones with an External_Id__c. Leads added by hand in Salesforce are kept.
+   * `complete` is false if some couldn't be deleted. */
+  const deleteDemoRequests = async (): Promise<
+    Result<{ deleted: number; complete: boolean }, SalesforceError>
+  > => {
+    const soql = `SELECT Id FROM Lead WHERE External_Id__c != null LIMIT ${DELETE_BATCH}`;
+    let deleted = 0;
+
+    for (let batch = 0; batch < MAX_DELETE_BATCHES; batch++) {
+      const found = await request<{ records: { Id: string }[] }>(
+        `/query?${new URLSearchParams({ q: soql })}`,
+      );
+      if (!found.ok) return found;
+
+      const ids = found.value.records.map((r) => r.Id);
+      if (ids.length === 0)
+        return { ok: true, value: { deleted, complete: true } };
+
+      const result = await request<{ success: boolean }[]>(
+        `/composite/sobjects?ids=${ids.join(",")}&allOrNone=false`,
+        { method: "DELETE" },
+      );
+      if (!result.ok) return result;
+
+      const succeeded = result.value.filter((r) => r.success).length;
+      deleted += succeeded;
+
+      // The next query would return the same failed leads again, so stop.
+      if (succeeded < ids.length) break;
+    }
+
+    return { ok: true, value: { deleted, complete: false } };
+  };
+
+  return {
+    getLimits,
+    getLeads,
+    countDemoRequests,
+    upsertLead,
+    deleteDemoRequests,
+  };
 };
 
 export const SalesforceService = createSalesforceClient({

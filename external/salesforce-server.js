@@ -97,6 +97,9 @@ const LEADS = [
   { Name: "Kim Lee", Company: "100% Laptops", Status: "Open - Not Contacted" },
 ].map((lead, i) => ({ Id: `00Q00000000000${i + 1}AAA`, ...lead }));
 
+/** Never reused, even after leads are deleted. */
+let nextId = LEADS.length + 1;
+
 /** Understands only the one query exercise-api sends, not SOQL in general.
  * The string literal must be fully escaped, so an injected quote fails to
  * match and gets MALFORMED_QUERY. */
@@ -108,6 +111,17 @@ const COUNT_QUERY =
   /^SELECT COUNT\(\) FROM Lead WHERE External_Id__c != null AND CreatedDate >= (\S+)(?: AND External_Id__c != '([0-9a-f-]+)')?$/;
 
 app.get("/services/data/:version/query", requireToken, (req, res) => {
+  const ids =
+    /^SELECT Id FROM Lead WHERE External_Id__c != null LIMIT (\d+)$/.exec(
+      String(req.query.q ?? ""),
+    );
+  if (ids) {
+    const records = LEADS.filter((l) => l.External_Id__c)
+      .slice(0, Number(ids[1]))
+      .map(({ Id }) => ({ Id }));
+    return res.json({ totalSize: records.length, done: true, records });
+  }
+
   const count = COUNT_QUERY.exec(String(req.query.q ?? ""));
   if (count) {
     const totalSize = LEADS.filter(
@@ -147,6 +161,34 @@ app.get("/services/data/:version/query", requireToken, (req, res) => {
   res.json({ totalSize: records.length, done: true, records });
 });
 
+/** Deletes up to 200 records, reporting success for each one. */
+app.delete(
+  "/services/data/:version/composite/sobjects",
+  requireToken,
+  (req, res) => {
+    const ids = String(req.query.ids ?? "").split(",");
+
+    if (ids.length > 200)
+      return res
+        .status(400)
+        .json([{ message: "too many ids", errorCode: "EXCEEDED_ID_LIMIT" }]);
+
+    res.json(
+      ids.map((id) => {
+        const index = LEADS.findIndex((l) => l.Id === id);
+        if (index === -1)
+          return {
+            id,
+            success: false,
+            errors: [{ statusCode: "ENTITY_IS_DELETED", message: "deleted" }],
+          };
+        LEADS.splice(index, 1);
+        return { id, success: true, errors: [] };
+      }),
+    );
+  },
+);
+
 /** Upsert by External ID: 201 when created, 200 when it already existed. */
 app.patch(
   "/services/data/:version/sobjects/Lead/External_Id__c/:externalId",
@@ -175,7 +217,7 @@ app.patch(
       Object.assign(lead, values);
     } else {
       lead = {
-        Id: `00Q${String(LEADS.length + 1).padStart(12, "0")}AAA`,
+        Id: `00Q${String(nextId++).padStart(12, "0")}AAA`,
         ...values,
         Status: "Open - Not Contacted",
         External_Id__c: externalId,

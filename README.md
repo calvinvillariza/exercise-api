@@ -50,6 +50,7 @@ npm test             # node:test, via tsx
 | GET    | `/api/exercise/salesforce/leads`  | Lists the 20 newest Leads (id, name, company, status), cached for 30s. `?company=` filters by company name; searches aren't cached and are limited to 10/minute per IP |
 | GET    | `/api/exercise/salesforce/leads/limits` | The demo-request limits and what's left of them, so a form can show them before a visitor submits |
 | POST   | `/api/exercise/salesforce/leads`  | Creates a Lead from `{ requestId, firstName?, lastName, company }`. Retrying with the same `requestId` (a UUID) never creates a duplicate |
+| POST   | `/api/exercise/salesforce/reset`  | Deletes the Leads created through this API and restores the demo-request limits. Open to everyone, 5 times per hour per visitor |
 | GET    | `/storage/<filename>`             | Serves static files placed in the `storage/` directory                                                                                                 |
 
 All `/api/exercise/*` routes are rate-limited (100 requests/minute per IP) — `cpu-heavy` and `file-io` are deliberately expensive, so this is a real abuse vector once the API is reachable publicly. `/healthz` is exempt, for use by container/orchestrator health probes.
@@ -168,6 +169,16 @@ To use a real org, set these (see [`.env.example`](.env.example)):
 | `SF_CLIENT_SECRET` | `mock-client-secret` | External Client App consumer secret |
 | `SF_API_VERSION` | `v66.0` | REST API version |
 
+### Resetting the demo
+
+```bash
+curl -X POST http://localhost:8686/api/exercise/salesforce/reset
+```
+
+This deletes every Lead that has an `External_Id__c` (the ones created through this API) and restores the hourly and daily limits. Leads added directly in Salesforce are kept.
+
+Anyone can call it, so visitors aren't stuck when the daily limit is used up. It's limited to 5 resets per hour per visitor, because looping create and reset would otherwise use up the org's daily API quota.
+
 ## Docker
 
 ### Production image
@@ -218,7 +229,7 @@ src/
   helpers/result.helper.ts    # Result<T, E> combinators (e.g. mapResult)
   helpers/result.helper.test.ts
   helpers/lead.helper.ts       # validates a demo request
-  middleware/leadLimits.ts     # demo-request and search limits, and what visitors are told
+  middleware/leadLimits.ts     # demo-request, reset and search limits, and what visitors are told
   helpers/soql.helper.ts      # escapes user text for SOQL LIKE
   types/lead.ts                # Lead as returned by our API
   in-flight.ts                 # request coalescing (single-flight)

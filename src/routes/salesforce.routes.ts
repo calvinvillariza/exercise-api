@@ -1,6 +1,10 @@
 import { Router } from "express";
 import { SalesforceController } from "../controllers/salesforce.controller";
-import { createLeadLimiter, searchLimiter } from "../middleware/leadLimits";
+import {
+  createLeadLimiter,
+  resetLimiter,
+  searchLimiter,
+} from "../middleware/leadLimits";
 
 const salesforceRouter = Router();
 
@@ -14,5 +18,6 @@ salesforceRouter.post(
   createLeadLimiter,
   SalesforceController.createLead,
 );
+salesforceRouter.post("/reset", resetLimiter, SalesforceController.reset);
 
 export default salesforceRouter;

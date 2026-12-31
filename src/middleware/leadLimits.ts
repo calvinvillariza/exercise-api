@@ -1,5 +1,5 @@
 import { Request } from "express";
-import rateLimit, { ipKeyGenerator } from "express-rate-limit";
+import rateLimit, { ipKeyGenerator, MemoryStore } from "express-rate-limit";
 
 const HOUR_MS = 60 * 60_000;
 
@@ -30,7 +30,10 @@ export const searchLimiter = rateLimit({
   },
 });
 
+const visitorStore = new MemoryStore();
+
 export const createLeadLimiter = rateLimit({
+  store: visitorStore,
   windowMs: HOUR_MS,
   limit: VISITOR_LIMIT,
   standardHeaders: true,
@@ -43,6 +46,29 @@ export const createLeadLimiter = rateLimit({
       error: "visitor_limit",
       message: `You can send ${VISITOR_LIMIT} demo requests per hour. Try again in ${minutesUntil(new Date(visitor.resetsAt ?? 0))} minute(s).`,
       limits: { visitor },
+    });
+  },
+});
+
+/** Resets one visitor may do per hour. */
+export const RESET_LIMIT = 5;
+
+/** Reset is open to everyone, so a full demo never leaves visitors stuck. It
+ * also gives back the limits above, so without its own limit a script could
+ * loop create + reset and use up the daily API quota. A reset doesn't restore
+ * this one. */
+export const resetLimiter = rateLimit({
+  windowMs: HOUR_MS,
+  limit: RESET_LIMIT,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: visitorKey,
+  handler: async (req, res) => {
+    const info = await resetLimiter.getKey(visitorKey(req));
+
+    res.status(429).json({
+      error: "reset_limit",
+      message: `You can reset the demo ${RESET_LIMIT} times per hour. Try again in ${minutesUntil(info?.resetTime)} minute(s).`,
     });
   },
 });
@@ -61,6 +87,9 @@ export const getVisitorLimit = async (req: Request) => {
     resetsAt: active?.resetTime?.toISOString() ?? null,
   };
 };
+
+/** Gives every visitor their full hourly limit back. */
+export const resetVisitorLimits = () => visitorStore.resetAll();
 
 /** The current UTC day, for the shared daily limit. */
 export const currentDay = () => {

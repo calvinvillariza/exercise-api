@@ -8,6 +8,7 @@ import {
   DAILY_LIMIT,
   describeDailyLimit,
   getVisitorLimit,
+  resetVisitorLimits,
 } from "../middleware/leadLimits";
 import {
   SalesforceError,
@@ -192,7 +193,44 @@ const createLead = async (req: Request, res: Response) => {
   });
 };
 
+/** Returns the demo to a fresh state: deletes the leads visitors created and
+ * gives back all limits. Safe to repeat: with nothing left it deletes 0. */
+const reset = async (req: Request, res: Response) => {
+  const result = await Inflight.coalesce("salesforce_reset", () =>
+    SalesforceService.deleteDemoRequests(),
+  );
+
+  // Even a failed reset may have deleted some leads, so always drop the caches.
+  cache.invalidate(LEADS_KEY);
+  cache.invalidate(DAILY_USED_KEY);
+
+  if (!result.ok) {
+    logFailure(result.error);
+    return res.status(502).json({
+      error: result.error.kind,
+      message: "The reset may be incomplete. It's safe to run it again.",
+    });
+  }
+
+  const { deleted, complete } = result.value;
+  if (!complete)
+    return res.status(502).json({
+      error: "incomplete",
+      deleted,
+      message: "Some leads were not deleted. It's safe to run it again.",
+    });
+
+  // The daily limit needs no reset: it's counted from the leads just deleted.
+  await resetVisitorLimits();
+  console.log(`[salesforce] reset: deleted ${deleted} demo lead(s)`);
+  res.status(200).json({
+    deleted,
+    message: "Demo reset. Leads added directly in Salesforce were kept.",
+  });
+};
+
 export const SalesforceController = {
+  reset,
   getStatus,
   getLeads,
   getLeadLimits,

@@ -324,3 +324,87 @@ describe("POST /api/exercise/salesforce/leads", () => {
     assert.equal((await post(lead, "198.51.100.6")).status, 200);
   });
 });
+
+// Runs last: the daily limit is used up by now, so this also proves it recovers.
+describe("POST /api/exercise/salesforce/reset", () => {
+  const base = "/api/exercise/salesforce";
+  const reset = (ip: string) =>
+    request(app).post(`${base}/reset`).set("X-Forwarded-For", ip);
+  const leads = async () =>
+    (await request(app).get(`${base}/leads`)).body.leads as { name: string }[];
+
+  it("deletes only leads created here and restores all limits", async () => {
+    // More than one batch of 200, to cover the loop.
+    const client = createClient(config);
+    for (let i = 0; i < 200; i += 50)
+      await Promise.all(
+        Array.from({ length: 50 }, () =>
+          client.upsertLead({
+            requestId: randomUUID(),
+            firstName: "",
+            lastName: "Bulk",
+            company: "Example Ltd",
+          }),
+        ),
+      );
+
+    const res = await reset("203.0.113.2");
+    assert.equal(res.status, 200);
+    assert.ok(res.body.deleted > 200);
+
+    assert.deepEqual(
+      (await leads()).map((l) => l.name),
+      ["Ana Reyes", "Sam O'Brien", "Kim Lee"],
+    );
+
+    // This visitor had used up their hourly limit in an earlier test.
+    const { limits } = (
+      await request(app)
+        .get(`${base}/leads/limits`)
+        .set("X-Forwarded-For", "198.51.100.4")
+    ).body;
+    assert.equal(limits.visitor.remaining, 5);
+    assert.equal(limits.daily.remaining, 20);
+
+    const again = await reset("203.0.113.2");
+    assert.equal(again.body.deleted, 0);
+  });
+
+  it("stops instead of looping when a lead can't be deleted", async () => {
+    const original = globalThis.fetch;
+    let deletes = 0;
+    globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      if (url.includes("/query?"))
+        return Response.json({ records: [{ Id: "1" }, { Id: "2" }] });
+      if (url.includes("/composite/sobjects")) {
+        deletes++;
+        return Response.json([{ success: true }, { success: false }]);
+      }
+      return original(input, init);
+    };
+
+    try {
+      const result = await createClient(config).deleteDemoRequests();
+      assert.deepEqual(result, {
+        ok: true,
+        value: { deleted: 1, complete: false },
+      });
+      assert.equal(deletes, 1);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it("limits resets per visitor and says when to try again", async () => {
+    const ip = "203.0.113.3";
+    for (let i = 0; i < 5; i++) assert.equal((await reset(ip)).status, 200);
+
+    const blocked = await reset(ip);
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.body.error, "reset_limit");
+    assert.match(blocked.body.message, /5 times per hour.*60 minute/);
+
+    assert.equal((await reset("203.0.113.4")).status, 200);
+  });
+});
