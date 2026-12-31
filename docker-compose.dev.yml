@@ -10,8 +10,10 @@ services:
       - PORT=8686
       - IDP_BASE_URL=http://idp:4000
       - RESOURCE_API_URL=http://resource-api:5000
+      - SF_LOGIN_URL=http://salesforce:4100
     volumes:
       - ./src:/app/src
+      - ./proto:/app/proto
       - ./tsconfig.json:/app/tsconfig.json
       - ./storage:/app/storage
       - /app/node_modules
@@ -19,6 +21,18 @@ services:
     depends_on:
       - idp
       - resource-api
+      - salesforce
+
+  salesforce:
+    build:
+      context: .
+      target: mocks
+    container_name: salesforce-server-dev
+    command: node external/salesforce-server.js
+    ports:
+      - "4100:4100"
+    volumes:
+      - ./external:/app/external
 
   idp:
     build:

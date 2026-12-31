@@ -1,0 +1,286 @@
+import {
+  SF_API_VERSION,
+  SF_CLIENT_ID,
+  SF_CLIENT_SECRET,
+  SF_LOGIN_URL,
+} from "../config/env";
+import { escapeSoqlLike } from "../helpers/soql.helper";
+import { mapResult } from "../helpers/result.helper";
+import { Inflight } from "../in-flight";
+import { Lead, NewLead } from "../types/lead";
+import { Result } from "../types/result";
+
+const TIMEOUT_MS = 10_000;
+
+export type SalesforceConfig = {
+  loginUrl: string;
+  clientId: string;
+  clientSecret: string;
+  apiVersion: string;
+};
+
+/** `auth`: our credentials or token were refused. `unavailable`: no usable
+ * reply (network, timeout, non-JSON). `api`: Salesforce rejected the request.
+ * `detail` is for server logs, not for API responses. */
+export type SalesforceError = {
+  kind: "auth" | "unavailable" | "api";
+  detail: string;
+};
+
+/** A Lead as Salesforce sends it (field names are PascalCase). */
+type LeadRecord = { Id: string; Name: string; Company: string; Status: string };
+
+const MAX_LEADS = 20;
+/** Salesforce deletes at most 200 records per call. */
+const DELETE_BATCH = 200;
+/** Stops a reset from running forever; 2,000 leads is about all a Developer
+ * org's storage can hold. */
+const MAX_DELETE_BATCHES = 10;
+
+/** `orgId` is needed only by the Pub/Sub API. */
+export type Session = {
+  accessToken: string;
+  instanceUrl: string;
+  orgId: string;
+};
+type JsonResponse = { status: number; ok: boolean; body: unknown };
+
+const fetchJson = async (
+  url: string,
+  init: RequestInit,
+): Promise<Result<JsonResponse, SalesforceError>> => {
+  try {
+    const res = await fetch(url, {
+      ...init,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    const text = await res.text();
+    const body: unknown = text ? JSON.parse(text) : null;
+
+    return { ok: true, value: { status: res.status, ok: res.ok, body } };
+  } catch (err) {
+    return { ok: false, error: { kind: "unavailable", detail: String(err) } };
+  }
+};
+
+/** A factory rather than module-level state, so tests can create a client
+ * pointed at the mock with its own empty session. */
+export const createSalesforceClient = (config: SalesforceConfig) => {
+  /** Deliberately NOT in cache.ts: GET /cache/debug-dump is public and would
+   * expose the access token. */
+  let session: Session | undefined;
+
+  const requestSession = async (): Promise<
+    Result<Session, SalesforceError>
+  > => {
+    const res = await fetchJson(`${config.loginUrl}/services/oauth2/token`, {
+      method: "POST",
+      body: new URLSearchParams({
+        grant_type: "client_credentials",
+        client_id: config.clientId,
+        client_secret: config.clientSecret,
+      }),
+    });
+
+    if (!res.ok) return res;
+
+    const body = res.value.body as {
+      access_token?: string;
+      instance_url?: string;
+      id?: string;
+      error?: string;
+      error_description?: string;
+    };
+
+    if (!res.value.ok || !body.access_token || !body.instance_url) {
+      return {
+        ok: false,
+        error: {
+          kind: "auth",
+          detail: `token request failed (${res.value.status}): ${body.error}: ${body.error_description}`,
+        },
+      };
+    }
+
+    session = {
+      accessToken: body.access_token,
+      instanceUrl: body.instance_url,
+      // `id` is a URL: https://login.salesforce.com/id/<org id>/<user id>
+      orgId: body.id?.split("/id/")[1]?.split("/")[0] ?? "",
+    };
+    return { ok: true, value: session };
+  };
+
+  /** Reuses the token; concurrent callers without one share a single request. */
+  const getSession = async (): Promise<Result<Session, SalesforceError>> =>
+    session
+      ? { ok: true, value: session }
+      : Inflight.coalesce(
+          `salesforce-token:${config.loginUrl}:${config.clientId}`,
+          requestSession,
+        );
+
+  /** Forgets a token that was refused, unless a fresh one already replaced it. */
+  const dropSession = (used: Session) => {
+    if (session === used) session = undefined;
+  };
+
+  /** Calls a path under /services/data/<version>. Token responses carry no
+   * expiry, so a 401 is how we learn the token died: refresh, retry ONCE. */
+  const request = async <T>(
+    path: string,
+    init: {
+      method?: string;
+      headers?: Record<string, string>;
+      body?: string;
+    } = {},
+  ): Promise<Result<T, SalesforceError>> => {
+    for (let attempt = 1; ; attempt++) {
+      const current = await getSession();
+      if (!current.ok) return current;
+
+      const used = current.value;
+      const res = await fetchJson(
+        `${used.instanceUrl}/services/data/${config.apiVersion}${path}`,
+        {
+          ...init,
+          headers: {
+            ...init.headers,
+            Authorization: `Bearer ${used.accessToken}`,
+          },
+        },
+      );
+      if (!res.ok) return res;
+      if (res.value.ok) return { ok: true, value: res.value.body as T };
+
+      const detail = `${init.method ?? "GET"} ${path} failed (${res.value.status}): ${JSON.stringify(res.value.body)}`;
+
+      if (res.value.status !== 401)
+        return { ok: false, error: { kind: "api", detail } };
+
+      dropSession(used);
+      if (attempt === 2) return { ok: false, error: { kind: "auth", detail } };
+    }
+  };
+
+  /** Cheapest useful authenticated call: proves the connection works and shows
+   * how much of the daily API quota is left. */
+  const getLimits = () =>
+    request<{ DailyApiRequests: { Max: number; Remaining: number } }>(
+      "/limits",
+    );
+
+  /** The newest leads, optionally only those whose company contains `company`.
+   * Fields are listed explicitly: SOQL has no `SELECT *`. */
+  const getLeads = async (
+    company?: string,
+  ): Promise<Result<Lead[], SalesforceError>> => {
+    const where = company
+      ? ` WHERE Company LIKE '%${escapeSoqlLike(company)}%'`
+      : "";
+    const soql = `SELECT Id, Name, Company, Status FROM Lead${where} ORDER BY CreatedDate DESC LIMIT ${MAX_LEADS}`;
+    const result = await request<{ records: LeadRecord[] }>(
+      `/query?${new URLSearchParams({ q: soql })}`,
+    );
+
+    return mapResult(result, ({ records }) =>
+      records.map((r) => ({
+        id: r.Id,
+        name: r.Name,
+        company: r.Company,
+        status: r.Status,
+      })),
+    );
+  };
+
+  /** How many demo requests were created since `since`, not counting
+   * `exceptRequestId` (must be a validated UUID). */
+  const countDemoRequests = async (
+    since: Date,
+    exceptRequestId?: string,
+  ): Promise<Result<number, SalesforceError>> => {
+    const except = exceptRequestId
+      ? ` AND External_Id__c != '${exceptRequestId}'`
+      : "";
+    const soql = `SELECT COUNT() FROM Lead WHERE External_Id__c != null AND CreatedDate >= ${since.toISOString()}${except}`;
+    const result = await request<{ totalSize: number }>(
+      `/query?${new URLSearchParams({ q: soql })}`,
+    );
+
+    return mapResult(result, ({ totalSize }) => totalSize);
+  };
+
+  /** Upsert by External ID: creates the lead, or updates it if this requestId
+   * was already saved. That makes a retry safe even after a timeout, when we
+   * can't know whether the first attempt went through. */
+  const upsertLead = (lead: NewLead) =>
+    request<{ created: boolean }>(
+      `/sobjects/Lead/External_Id__c/${lead.requestId}`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          // Duplicate rules compare names, so two visitors called "Sam Lee"
+          // could be refused. Our requestId already handles real duplicates.
+          "Sforce-Duplicate-Rule-Header": "allowSave=true",
+        },
+        body: JSON.stringify({
+          FirstName: lead.firstName || null,
+          LastName: lead.lastName,
+          Company: lead.company,
+        }),
+      },
+    );
+
+  /** Deletes the leads created through this API, and only those: they're the
+   * ones with an External_Id__c. Leads added by hand in Salesforce are kept.
+   * `complete` is false if some couldn't be deleted. */
+  const deleteDemoRequests = async (): Promise<
+    Result<{ deleted: number; complete: boolean }, SalesforceError>
+  > => {
+    const soql = `SELECT Id FROM Lead WHERE External_Id__c != null LIMIT ${DELETE_BATCH}`;
+    let deleted = 0;
+
+    for (let batch = 0; batch < MAX_DELETE_BATCHES; batch++) {
+      const found = await request<{ records: { Id: string }[] }>(
+        `/query?${new URLSearchParams({ q: soql })}`,
+      );
+      if (!found.ok) return found;
+
+      const ids = found.value.records.map((r) => r.Id);
+      if (ids.length === 0)
+        return { ok: true, value: { deleted, complete: true } };
+
+      const result = await request<{ success: boolean }[]>(
+        `/composite/sobjects?ids=${ids.join(",")}&allOrNone=false`,
+        { method: "DELETE" },
+      );
+      if (!result.ok) return result;
+
+      const succeeded = result.value.filter((r) => r.success).length;
+      deleted += succeeded;
+
+      // The next query would return the same failed leads again, so stop.
+      if (succeeded < ids.length) break;
+    }
+
+    return { ok: true, value: { deleted, complete: false } };
+  };
+
+  return {
+    getSession,
+    dropSession,
+    getLimits,
+    getLeads,
+    countDemoRequests,
+    upsertLead,
+    deleteDemoRequests,
+  };
+};
+
+export const SalesforceService = createSalesforceClient({
+  loginUrl: SF_LOGIN_URL,
+  clientId: SF_CLIENT_ID,
+  clientSecret: SF_CLIENT_SECRET,
+  apiVersion: SF_API_VERSION,
+});

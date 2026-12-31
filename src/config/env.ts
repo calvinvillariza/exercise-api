@@ -67,6 +67,24 @@ export const RESOURCE_API_URL = trimSlash(
   readEnv("RESOURCE_API_URL", "http://localhost:5000"),
 );
 
+/** --- Salesforce demo ---
+ * Defaults match external/salesforce-server.js (the mock). For a real org, use
+ * its My Domain URL and an External Client App's consumer key and secret. */
+export const SF_LOGIN_URL = trimSlash(
+  readEnv("SF_LOGIN_URL", "http://localhost:4100"),
+);
+export const SF_CLIENT_ID = readEnv("SF_CLIENT_ID", "mock-client-id");
+export const SF_CLIENT_SECRET = readEnv(
+  "SF_CLIENT_SECRET",
+  "mock-client-secret",
+);
+export const SF_API_VERSION = readEnv("SF_API_VERSION", "v66.0");
+
+/** Same for every org, so it isn't reported as missing. EU-hosted orgs may use
+ * api.deu.pubsub.salesforce.com:7443. */
+export const SF_PUBSUB_ENDPOINT =
+  process.env.SF_PUBSUB_ENDPOINT?.trim() || "api.pubsub.salesforce.com:7443";
+
 /** Express "trust proxy" setting: how many proxy hops sit in front of us.
  * Behind a proxy, every request arrives from the proxy's IP, so without this
  * the rate limiter would lump all visitors into one bucket. Trusting proxy

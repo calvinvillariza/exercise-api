@@ -46,6 +46,11 @@ npm test             # node:test, via tsx
 | GET    | `/api/exercise/callback`          | OIDC redirect target: exchanges the auth code for tokens, verifies the ID token against the IdP's JWKS, and sets an httpOnly `session_id` cookie       |
 | GET    | `/api/exercise/profile`           | Protected page: reads the session cookie, calls the mock resource API with the stored access token, and renders the result                            |
 | GET    | `/api/exercise/logout`            | Clears the session cookie                                                                                                                               |
+| GET    | `/api/exercise/salesforce/status` | Connects to Salesforce (or the mock) and returns the remaining daily API quota; cached for 30s. Responds `502` with `{ connected: false, error }` on failure |
+| GET    | `/api/exercise/salesforce/leads`  | Lists the 20 newest Leads (id, name, company, status), cached for 30s. `?company=` filters by company name; searches aren't cached and are limited to 10/minute per IP |
+| GET    | `/api/exercise/salesforce/leads/limits` | The demo-request limits and what's left of them, so a form can show them before a visitor submits |
+| POST   | `/api/exercise/salesforce/leads`  | Creates a Lead from `{ requestId, firstName?, lastName, company }`. Retrying with the same `requestId` (a UUID) never creates a duplicate |
+| POST   | `/api/exercise/salesforce/reset`  | Deletes the Leads created through this API and restores the demo-request limits. Open to everyone, 5 times per hour per visitor |
 | GET    | `/storage/<filename>`             | Serves static files placed in the `storage/` directory                                                                                                 |
 
 All `/api/exercise/*` routes are rate-limited (100 requests/minute per IP) — `cpu-heavy` and `file-io` are deliberately expensive, so this is a real abuse vector once the API is reachable publicly. `/healthz` is exempt, for use by container/orchestrator health probes.
@@ -133,6 +138,51 @@ At startup, the API and both mock services each log an `[env]` warning listing a
 
 The mock IdP generates a new signing key on every start. If it restarts (for example, after Render's free tier puts it to sleep), anyone logged in has to log in again.
 
+## Salesforce demo
+
+`GET /api/exercise/salesforce/status` connects to Salesforce server-to-server, using the OAuth 2.0 client credentials flow (no user or browser involved). By default it talks to a mock, `external/salesforce-server.js`, on port 4100:
+
+```bash
+node external/salesforce-server.js
+npm run dev
+curl http://localhost:8686/api/exercise/salesforce/status
+```
+
+What `src/services/salesforce.service.ts` demonstrates:
+
+- **Token reuse:** one token serves every request, and concurrent requests without a token share a single token call.
+- **Refresh on 401:** the token response doesn't say when it expires, so a `401` triggers one new token and one retry. To see it, run `curl -X POST http://localhost:4100/mock/expire-tokens`, wait 30s for the cached status to expire, and call the endpoint again.
+- **SOQL injection:** the query endpoint has no bind parameters, so `?company=` is escaped before it goes into the query (`src/helpers/soql.helper.ts`).
+- **Quota protection:** the plain list is cached, and searches have their own tighter rate limit, because every search uses up daily API quota.
+- **Safe retries:** `POST /leads` upserts by an External ID (the client's `requestId`), so a retry after a timeout updates the same Lead instead of adding another.
+- **Visible limits:** 5 demo requests per hour per visitor, and 20 per UTC day for everyone. `GET /leads/limits` shows what's left, every successful `POST` repeats it, and a `429` says when to try again. The daily count is read from Salesforce, so a restart doesn't reset it.
+- **Live updates:** `src/services/leadStream.service.ts` subscribes to Lead changes (Change Data Capture) through Salesforce's gRPC Pub/Sub API. Browsers that send `{ "type": "watch-leads" }` over the WebSocket get `leads-live` and `leads-changed` messages, then reload the list. Messages carry no lead data. After a disconnect it reconnects and pages reload, so no replay position has to be stored.
+- **Token privacy:** the token stays out of the shared cache, because `/cache/debug-dump` is public.
+
+`POST /leads` needs a custom field on Lead in the org: type **Text(36)**, API name `External_Id__c`, with **Unique** and **External ID** ticked.
+
+Live updates need a real org, with **Lead** selected under Setup → **Change Data Capture**. They stay off when using the mock.
+
+To use a real org, set these (see [`.env.example`](.env.example)):
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `SF_LOGIN_URL` | `http://localhost:4100` | The org's My Domain URL |
+| `SF_CLIENT_ID` | `mock-client-id` | External Client App consumer key |
+| `SF_CLIENT_SECRET` | `mock-client-secret` | External Client App consumer secret |
+| `SF_API_VERSION` | `v66.0` | REST API version |
+| `SF_PUBSUB_ENDPOINT` | `api.pubsub.salesforce.com:7443` | Pub/Sub API address for live updates |
+
+### Resetting the demo
+
+```bash
+curl -X POST http://localhost:8686/api/exercise/salesforce/reset
+```
+
+This deletes every Lead that has an `External_Id__c` (the ones created through this API) and restores the hourly and daily limits. Leads added directly in Salesforce are kept.
+
+Anyone can call it, so visitors aren't stuck when the daily limit is used up. It's limited to 5 resets per hour per visitor, because looping create and reset would otherwise use up the org's daily API quota.
+
 ## Docker
 
 ### Production image
@@ -182,12 +232,21 @@ src/
   db/product.ts                # in-memory "DB" of products with simulated latency
   helpers/result.helper.ts    # Result<T, E> combinators (e.g. mapResult)
   helpers/result.helper.test.ts
+  helpers/lead.helper.ts       # validates a demo request
+  middleware/leadLimits.ts     # demo-request, reset and search limits, and what visitors are told
+  services/leadStream.service.ts # gRPC subscription to Lead changes, reconnects by itself
+  services/leadWatch.service.ts # tells watching browsers that leads changed
+  leads-cache.ts               # lead caching that never keeps a list from before a change
+  helpers/soql.helper.ts      # escapes user text for SOQL LIKE
+  types/lead.ts                # Lead as returned by our API
   in-flight.ts                 # request coalescing (single-flight)
   in-flight.test.ts
   interfaces/IOrder.ts         # Order shape as a flat interface (contrasted with types/order.ts)
   middleware/errorHandler.ts  # centralized error handler
   routes/                     # route definitions
   services/login.service.ts   # SSO demo: PKCE/nonce tracking + in-memory sessions for the OIDC flow
+  services/salesforce.service.ts # Salesforce client: token reuse, refresh on 401
+  salesforce.test.ts           # runs the client and route against the mock Salesforce
   services/note.service.ts    # collaborative notes: idempotent, optimistic-concurrency save + broadcast
   types/note.ts                # Note type as a discriminated union (synced/dirty/saving/conflict/error)
   types/order.ts               # Order type as a discriminated union

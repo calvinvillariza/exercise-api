@@ -1,5 +1,6 @@
 import { EventEmitter } from "events";
 import * as WebSocket from "ws";
+import { LeadWatch } from "./services/leadWatch.service";
 import { NoteService } from "./services/note.service";
 
 type PriceUpdate = {
@@ -58,6 +59,8 @@ const runWebSocket = (
 
       if (msg.type === "save") {
         noteService.handleSave(ws, msg);
+      } else if (msg.type === "watch-leads") {
+        LeadWatch.add(ws);
       } else if (msg.type === "list") {
         noteService.handleList(ws);
       } else if (msg.type === "delete") {
@@ -77,6 +80,7 @@ const runWebSocket = (
 
     ws.on("close", () => {
       noteService.clients.delete(ws);
+      LeadWatch.remove(ws);
       eventEmitter.off("update", handler);
       eventEmitter.off("message", noteService.handleSave);
 
