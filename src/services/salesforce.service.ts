@@ -4,7 +4,10 @@ import {
   SF_CLIENT_SECRET,
   SF_LOGIN_URL,
 } from "../config/env";
+import { escapeSoqlLike } from "../helpers/soql.helper";
+import { mapResult } from "../helpers/result.helper";
 import { Inflight } from "../in-flight";
+import { Lead } from "../types/lead";
 import { Result } from "../types/result";
 
 const TIMEOUT_MS = 10_000;
@@ -23,6 +26,11 @@ export type SalesforceError = {
   kind: "auth" | "unavailable" | "api";
   detail: string;
 };
+
+/** A Lead as Salesforce sends it (field names are PascalCase). */
+type LeadRecord = { Id: string; Name: string; Company: string; Status: string };
+
+const MAX_LEADS = 20;
 
 type Session = { accessToken: string; instanceUrl: string };
 type JsonResponse = { status: number; ok: boolean; body: unknown };
@@ -130,7 +138,30 @@ export const createSalesforceClient = (config: SalesforceConfig) => {
   const getLimits = () =>
     get<{ DailyApiRequests: { Max: number; Remaining: number } }>("/limits");
 
-  return { getLimits };
+  /** The newest leads, optionally only those whose company contains `company`.
+   * Fields are listed explicitly: SOQL has no `SELECT *`. */
+  const getLeads = async (
+    company?: string,
+  ): Promise<Result<Lead[], SalesforceError>> => {
+    const where = company
+      ? ` WHERE Company LIKE '%${escapeSoqlLike(company)}%'`
+      : "";
+    const soql = `SELECT Id, Name, Company, Status FROM Lead${where} ORDER BY CreatedDate DESC LIMIT ${MAX_LEADS}`;
+    const result = await get<{ records: LeadRecord[] }>(
+      `/query?${new URLSearchParams({ q: soql })}`,
+    );
+
+    return mapResult(result, ({ records }) =>
+      records.map((r) => ({
+        id: r.Id,
+        name: r.Name,
+        company: r.Company,
+        status: r.Status,
+      })),
+    );
+  };
+
+  return { getLimits, getLeads };
 };
 
 export const SalesforceService = createSalesforceClient({

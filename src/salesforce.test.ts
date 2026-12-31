@@ -169,3 +169,55 @@ describe("GET /api/exercise/salesforce/status", () => {
     assert.doesNotMatch(dump.text, /mock-[0-9a-f]{48}/);
   });
 });
+
+describe("GET /api/exercise/salesforce/leads", () => {
+  const url = "/api/exercise/salesforce/leads";
+  const search = (company: string) => request(app).get(url).query({ company });
+
+  it("lists leads with only the public fields, then serves the cache", async () => {
+    const first = await request(app).get(url);
+    assert.equal(first.status, 200);
+    assert.equal(first.body.source, "salesforce");
+    assert.equal(first.body.leads.length, 3);
+    assert.deepEqual(Object.keys(first.body.leads[0]).sort(), [
+      "company",
+      "id",
+      "name",
+      "status",
+    ]);
+
+    const second = await request(app).get(url);
+    assert.equal(second.body.source, "cache");
+    assert.deepEqual(second.body.leads, first.body.leads);
+  });
+
+  it("filters by company, treating quotes and wildcards as plain text", async () => {
+    const names = async (company: string) =>
+      (await search(company)).body.leads.map((l: { name: string }) => l.name);
+
+    assert.deepEqual(await names("acme"), ["Ana Reyes"]);
+    assert.deepEqual(await names("O'Brien"), ["Sam O'Brien"]);
+    assert.deepEqual(await names("%"), ["Kim Lee"]);
+  });
+
+  it("does not let input change the query (SOQL injection)", async () => {
+    const res = await search("x' OR Name LIKE '");
+
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.leads, []);
+  });
+
+  it("rejects repeated and overlong values", async () => {
+    const repeated = await request(app).get(`${url}?company=a&company=b`);
+    assert.equal(repeated.status, 400);
+    assert.equal((await search("a".repeat(51))).status, 400);
+  });
+
+  it("limits searches more tightly, but not the cached list", async () => {
+    const statuses: number[] = [];
+    for (let i = 0; i < 11; i++) statuses.push((await search("acme")).status);
+
+    assert.equal(statuses[10], 429);
+    assert.equal((await request(app).get(url)).status, 200);
+  });
+});

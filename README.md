@@ -47,6 +47,7 @@ npm test             # node:test, via tsx
 | GET    | `/api/exercise/profile`           | Protected page: reads the session cookie, calls the mock resource API with the stored access token, and renders the result                            |
 | GET    | `/api/exercise/logout`            | Clears the session cookie                                                                                                                               |
 | GET    | `/api/exercise/salesforce/status` | Connects to Salesforce (or the mock) and returns the remaining daily API quota; cached for 30s. Responds `502` with `{ connected: false, error }` on failure |
+| GET    | `/api/exercise/salesforce/leads`  | Lists the 20 newest Leads (id, name, company, status), cached for 30s. `?company=` filters by company name; searches aren't cached and are limited to 10/minute per IP |
 | GET    | `/storage/<filename>`             | Serves static files placed in the `storage/` directory                                                                                                 |
 
 All `/api/exercise/*` routes are rate-limited (100 requests/minute per IP) — `cpu-heavy` and `file-io` are deliberately expensive, so this is a real abuse vector once the API is reachable publicly. `/healthz` is exempt, for use by container/orchestrator health probes.
@@ -148,6 +149,8 @@ What `src/services/salesforce.service.ts` demonstrates:
 
 - **Token reuse:** one token serves every request, and concurrent requests without a token share a single token call.
 - **Refresh on 401:** the token response doesn't say when it expires, so a `401` triggers one new token and one retry. To see it, run `curl -X POST http://localhost:4100/mock/expire-tokens`, wait 30s for the cached status to expire, and call the endpoint again.
+- **SOQL injection:** the query endpoint has no bind parameters, so `?company=` is escaped before it goes into the query (`src/helpers/soql.helper.ts`).
+- **Quota protection:** the plain list is cached, and searches have their own tighter rate limit, because every search uses up daily API quota.
 - **Token privacy:** the token stays out of the shared cache, because `/cache/debug-dump` is public.
 
 To use a real org, set these (see [`.env.example`](.env.example)):
@@ -208,6 +211,8 @@ src/
   db/product.ts                # in-memory "DB" of products with simulated latency
   helpers/result.helper.ts    # Result<T, E> combinators (e.g. mapResult)
   helpers/result.helper.test.ts
+  helpers/soql.helper.ts      # escapes user text for SOQL LIKE
+  types/lead.ts                # Lead as returned by our API
   in-flight.ts                 # request coalescing (single-flight)
   in-flight.test.ts
   interfaces/IOrder.ts         # Order shape as a flat interface (contrasted with types/order.ts)

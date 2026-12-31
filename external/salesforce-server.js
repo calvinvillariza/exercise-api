@@ -89,6 +89,45 @@ app.get("/services/data/:version/limits", requireToken, (req, res) => {
   });
 });
 
+/** Fake people only. Newest first, like the query's ORDER BY. */
+const LEADS = [
+  { Name: "Ana Reyes", Company: "Acme Corp", Status: "Open - Not Contacted" },
+  { Name: "Sam O'Brien", Company: "O'Brien & Sons", Status: "Working - Contacted" },
+  { Name: "Kim Lee", Company: "100% Laptops", Status: "Open - Not Contacted" },
+].map((lead, i) => ({ Id: `00Q00000000000${i + 1}AAA`, ...lead }));
+
+/** Understands only the one query exercise-api sends, not SOQL in general.
+ * The string literal must be fully escaped, so an injected quote fails to
+ * match and gets MALFORMED_QUERY. */
+const LEAD_QUERY =
+  /^SELECT Id, Name, Company, Status FROM Lead(?: WHERE Company LIKE '%((?:[^'\\]|\\.)*)%')? ORDER BY CreatedDate DESC LIMIT (\d+)$/;
+
+app.get("/services/data/:version/query", requireToken, (req, res) => {
+  const match = LEAD_QUERY.exec(String(req.query.q ?? ""));
+
+  if (!match)
+    return res.status(400).json([
+      {
+        message: "unexpected token (this mock supports only the Lead query)",
+        errorCode: "MALFORMED_QUERY",
+      },
+    ]);
+
+  // Undo the escaping, then match like SOQL's LIKE does: ignoring case.
+  const company = (match[1] ?? "").replace(/\\(.)/g, "$1").toLowerCase();
+  const records = LEADS.filter((l) => l.Company.toLowerCase().includes(company))
+    .slice(0, Number(match[2]))
+    .map((lead) => ({
+      attributes: {
+        type: "Lead",
+        url: `/services/data/${req.params.version}/sobjects/Lead/${lead.Id}`,
+      },
+      ...lead,
+    }));
+
+  res.json({ totalSize: records.length, done: true, records });
+});
+
 /** Mock-only: expires every token, to watch exercise-api recover from a 401. */
 app.post("/mock/expire-tokens", (req, res) => {
   const expired = tokens.size;
