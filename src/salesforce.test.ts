@@ -186,6 +186,7 @@ describe("GET /api/exercise/salesforce/leads", () => {
       "company",
       "id",
       "name",
+      "rating",
       "status",
     ]);
 
@@ -254,6 +255,7 @@ describe("POST /api/exercise/salesforce/leads", () => {
 
     const list = await request(app).get(url);
     assert.equal(list.body.leads[0].name, "Test Visitor");
+    assert.equal(list.body.leads[0].rating, "Warm");
     assert.deepEqual((await limits(ip)).limits, res.body.limits);
   });
 

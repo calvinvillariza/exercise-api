@@ -47,7 +47,7 @@ npm test             # node:test, via tsx
 | GET    | `/api/exercise/profile`           | Protected page: reads the session cookie, calls the mock resource API with the stored access token, and renders the result                            |
 | GET    | `/api/exercise/logout`            | Clears the session cookie                                                                                                                               |
 | GET    | `/api/exercise/salesforce/status` | Connects to Salesforce (or the mock) and returns the remaining daily API quota; cached for 30s. Responds `502` with `{ connected: false, error }` on failure |
-| GET    | `/api/exercise/salesforce/leads`  | Lists the 20 newest Leads (id, name, company, status), cached for 30s. `?company=` filters by company name; searches aren't cached and are limited to 10/minute per IP |
+| GET    | `/api/exercise/salesforce/leads`  | Lists the 20 newest Leads (id, name, company, status, rating), cached for 30s. `?company=` filters by company name; searches aren't cached and are limited to 10/minute per IP |
 | GET    | `/api/exercise/salesforce/leads/limits` | The demo-request limits and what's left of them, so a form can show them before a visitor submits |
 | POST   | `/api/exercise/salesforce/leads`  | Creates a Lead from `{ requestId, firstName?, lastName, company }`. Retrying with the same `requestId` (a UUID) never creates a duplicate |
 | POST   | `/api/exercise/salesforce/reset`  | Deletes the Leads created through this API and restores the demo-request limits. Open to everyone, 5 times per hour per visitor |
@@ -173,6 +173,17 @@ To use a real org, set these (see [`.env.example`](.env.example)):
 | `SF_API_VERSION` | `v66.0` | REST API version |
 | `SF_PUBSUB_ENDPOINT` | `api.pubsub.salesforce.com:7443` | Pub/Sub API address for live updates |
 
+### Code inside Salesforce (Apex)
+
+[`salesforce/`](salesforce/) is a separate Salesforce CLI project, deployed to the org rather than with this API. `LeadTrigger` runs inside Salesforce whenever leads are inserted, and `LeadRatingService` sets **Rating** on demo requests: Hot if the company already has a lead, otherwise Warm. The mock copies this rule.
+
+```bash
+cd salesforce
+# Check only: compiles and runs the tests in the org, saves nothing
+sf project deploy start --dry-run -o exercise -d force-app --test-level RunSpecifiedTests --tests LeadRatingServiceTest
+# Deploy: same command without --dry-run
+```
+
 ### Resetting the demo
 
 ```bash
@@ -237,6 +248,7 @@ src/
   services/leadStream.service.ts # gRPC subscription to Lead changes, reconnects by itself
   services/leadWatch.service.ts # tells watching browsers that leads changed
   leads-cache.ts               # lead caching that never keeps a list from before a change
+  ../salesforce/               # Apex trigger + tests that run inside Salesforce
   helpers/soql.helper.ts      # escapes user text for SOQL LIKE
   types/lead.ts                # Lead as returned by our API
   in-flight.ts                 # request coalescing (single-flight)

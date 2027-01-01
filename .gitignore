@@ -4,3 +4,6 @@
 !/storage/.gitkeep
 /.claude
 .env
+# Salesforce CLI local state
+.sf/
+.sfdx/
