@@ -30,32 +30,33 @@ npm test             # node:test, via tsx
 
 ## API
 
-| Method | Path                              | Description                                                                                                                                            |
-| ------ | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| GET    | `/`                               | Renders this README as an HTML page — the default view when visiting the deployed URL in a browser                                                    |
-| GET    | `/healthz`                        | Health check: `{ status: "ok", uptime }`                                                                                                               |
-| GET    | `/api/exercise/event-loop`        | Runs sync, timer, and microtask logs; prints them to the server console and returns the observed order, e.g. `{ order: ["1","4","3","2"] }`     |
-| GET    | `/api/exercise/cpu-heavy`         | Runs a naive, synchronous prime count up to `?limit` (default 200000), blocking the event loop for the duration                                        |
-| GET    | `/api/exercise/generic-constrain` | Validates `?input` as a number in `[0, 150]`; returns `{ ok, value }` or `{ ok, error }`                                                               |
-| GET    | `/api/exercise/file-io`           | Copies `storage/big-file.txt` via naive buffering and via `.pipe()` streams, returning both durations                                                  |
-| GET    | `/api/exercise/products/:id`      | Cache-aside product lookup: serves from the in-memory cache on hit, otherwise fetches from the (simulated 2s-latency) DB and caches the result for 30s |
-| PUT    | `/api/exercise/products/:id`      | Updates a product directly in the DB and invalidates its cache entry                                                                                   |
-| GET    | `/api/exercise/cache/debug-dump`  | Dumps the full in-memory cache store, including remaining TTL per key                                                                                  |
-| POST   | `/api/exercise/ts-discriminated-union` | Takes an `Order` body and demonstrates TypeScript narrowing a discriminated union (`status: "pending" \| "shipped"`) so `trackingNumber` is only accessible on the `"shipped"` branch |
-| POST   | `/api/exercise/login`             | Starts the OIDC demo flow: redirects to the mock IdP's `/authorize` endpoint with a fresh PKCE code challenge, `state`, and `nonce`                    |
-| GET    | `/api/exercise/callback`          | OIDC redirect target: exchanges the auth code for tokens, verifies the ID token against the IdP's JWKS, and sets an httpOnly `session_id` cookie       |
-| GET    | `/api/exercise/profile`           | Protected page: reads the session cookie, calls the mock resource API with the stored access token, and renders the result                            |
-| GET    | `/api/exercise/logout`            | Clears the session cookie                                                                                                                               |
-| GET    | `/api/exercise/salesforce/status` | Connects to Salesforce (or the mock) and returns the remaining daily API quota; cached for 30s. Responds `502` with `{ connected: false, error }` on failure |
-| GET    | `/api/exercise/salesforce/leads`  | Lists the 20 newest Leads (id, name, company, status, rating), cached for 30s. `?company=` filters by company name; searches aren't cached and are limited to 10/minute per IP |
-| GET    | `/api/exercise/salesforce/leads/limits` | The demo-request limits and what's left of them, so a form can show them before a visitor submits |
-| POST   | `/api/exercise/salesforce/leads`  | Creates a Lead from `{ requestId, firstName?, lastName, company }`. Retrying with the same `requestId` (a UUID) never creates a duplicate |
-| POST   | `/api/exercise/salesforce/reset`  | Deletes the Leads created through this API and restores the demo-request limits. Open to everyone, 5 times per hour per visitor |
-| GET    | `/storage/<filename>`             | Serves static files placed in the `storage/` directory                                                                                                 |
+| Method | Path                                    | Description                                                                                                                                                                           |
+| ------ | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/`                                     | Renders this README as an HTML page — the default view when visiting the deployed URL in a browser                                                                                    |
+| GET    | `/healthz`                              | Health check: `{ status: "ok", uptime }`                                                                                                                                              |
+| GET    | `/api/exercise/event-loop`              | Runs sync, timer, and microtask logs; prints them to the server console and returns the observed order, e.g. `{ order: ["1","4","3","2"] }`                                           |
+| GET    | `/api/exercise/cpu-heavy`               | Runs a naive, synchronous prime count up to `?limit` (default 200000), blocking the event loop for the duration                                                                       |
+| GET    | `/api/exercise/generic-constrain`       | Validates `?input` as a number in `[0, 150]`; returns `{ ok, value }` or `{ ok, error }`                                                                                              |
+| GET    | `/api/exercise/file-io`                 | Copies `storage/big-file.txt` via naive buffering and via `.pipe()` streams, returning both durations                                                                                 |
+| GET    | `/api/exercise/products/:id`            | Cache-aside product lookup: serves from the in-memory cache on hit, otherwise fetches from the (simulated 2s-latency) DB and caches the result for 30s                                |
+| PUT    | `/api/exercise/products/:id`            | Updates a product directly in the DB and invalidates its cache entry                                                                                                                  |
+| GET    | `/api/exercise/cache/debug-dump`        | Dumps the full in-memory cache store, including remaining TTL per key                                                                                                                 |
+| POST   | `/api/exercise/ts-discriminated-union`  | Takes an `Order` body and demonstrates TypeScript narrowing a discriminated union (`status: "pending" \| "shipped"`) so `trackingNumber` is only accessible on the `"shipped"` branch |
+| POST   | `/api/exercise/login`                   | Starts the OIDC demo flow: redirects to the mock IdP's `/authorize` endpoint with a fresh PKCE code challenge, `state`, and `nonce`                                                   |
+| GET    | `/api/exercise/callback`                | OIDC redirect target: exchanges the auth code for tokens, verifies the ID token against the IdP's JWKS, and sets an httpOnly `session_id` cookie                                      |
+| GET    | `/api/exercise/profile`                 | Protected page: reads the session cookie, calls the mock resource API with the stored access token, and renders the result                                                            |
+| GET    | `/api/exercise/logout`                  | Clears the session cookie                                                                                                                                                             |
+| GET    | `/api/exercise/salesforce/status`       | Connects to Salesforce (or the mock) and returns the remaining daily API quota; cached for 30s. Responds `502` with `{ connected: false, error }` on failure                          |
+| GET    | `/api/exercise/salesforce/leads`        | Lists the 20 newest Leads (id, name, company, status, rating), cached for 30s. `?company=` filters by company name; searches aren't cached and are limited to 10/minute per IP        |
+| GET    | `/api/exercise/salesforce/leads/limits` | The demo-request limits and what's left of them, so a form can show them before a visitor submits                                                                                     |
+| POST   | `/api/exercise/salesforce/leads`        | Creates a Lead from `{ requestId, firstName?, lastName, company }`. Retrying with the same `requestId` (a UUID) never creates a duplicate                                             |
+| POST   | `/api/exercise/salesforce/reset`        | Deletes the Leads created through this API and restores the demo-request limits. Open to everyone, 5 times per hour per visitor                                                       |
+| GET    | `/storage/<filename>`                   | Serves static files placed in the `storage/` directory                                                                                                                                |
 
 All `/api/exercise/*` routes are rate-limited (100 requests/minute per IP) — `cpu-heavy` and `file-io` are deliberately expensive, so this is a real abuse vector once the API is reachable publicly. `/healthz` is exempt, for use by container/orchestrator health probes.
 
 Behind a proxy, every request arrives from the proxy's IP, so the limiter needs Express's `trust proxy` setting to see real client IPs. It's controlled by `TRUST_PROXY`:
+
 - **On Render** (which sets `RENDER=true`): defaults to `1` (its load balancer).
 - **Elsewhere:** defaults to `false`, so a client can't fake `X-Forwarded-For` to dodge the limit.
 - **Override:** set `TRUST_PROXY` to `true`, `false`, or a hop count.
@@ -102,7 +103,9 @@ NODE_ENV=production node external/websocket-simulate-client.js # live deployment
 Since the flow starts with a POST (`/login`), you can't just type the URL into a browser's address bar to try it — trigger it via a form/button, or from the browser devtools console:
 
 ```js
-fetch('/api/exercise/login', { method: 'POST' }).then((r) => (location.href = r.url));
+fetch("/api/exercise/login", { method: "POST" }).then(
+  (r) => (location.href = r.url),
+);
 ```
 
 Run both mock services locally alongside the API, each in its own terminal:
@@ -119,16 +122,16 @@ Every SSO URL comes from env and defaults to the local setup, so local runs need
 
 At startup, the API and both mock services each log an `[env]` warning listing any variable that isn't set and the default used instead. With `NODE_ENV=production`, the API warns that those localhost defaults are probably wrong.
 
-| Service | Variable | Default | Purpose |
-| --- | --- | --- | --- |
-| exercise-api | `PUBLIC_URL` | `RENDER_EXTERNAL_URL`, else `http://localhost:$PORT` | This API's public URL; the redirect URI is `<PUBLIC_URL>/api/exercise/callback`. Over `https` the session cookie is also `Secure` |
-| exercise-api | `IDP_ISSUER` | `http://localhost:4000` | The IdP's public URL; must equal the IdP's own `IDP_ISSUER` |
-| exercise-api | `IDP_BASE_URL` | `IDP_ISSUER` | Server-to-server IdP address (Docker Compose: `http://idp:4000`) |
-| exercise-api | `RESOURCE_API_URL` | `http://localhost:5000` | Mock resource API |
-| idp-server.js | `IDP_ISSUER` | `RENDER_EXTERNAL_URL`, else `http://localhost:$PORT` | Signed into every token's `iss` |
-| idp-server.js | `SP_REDIRECT_URIS` | `http://localhost:8686/api/exercise/callback` | Comma-separated allowed redirect URIs |
-| resource-api-server.js | `IDP_ISSUER`, `IDP_BASE_URL` | as above | Which IdP's tokens to trust |
-| both mocks | `PORT` | `4000` / `5000` | Hosts like Render assign this |
+| Service                | Variable                     | Default                                              | Purpose                                                                                                                           |
+| ---------------------- | ---------------------------- | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| exercise-api           | `PUBLIC_URL`                 | `RENDER_EXTERNAL_URL`, else `http://localhost:$PORT` | This API's public URL; the redirect URI is `<PUBLIC_URL>/api/exercise/callback`. Over `https` the session cookie is also `Secure` |
+| exercise-api           | `IDP_ISSUER`                 | `http://localhost:4000`                              | The IdP's public URL; must equal the IdP's own `IDP_ISSUER`                                                                       |
+| exercise-api           | `IDP_BASE_URL`               | `IDP_ISSUER`                                         | Server-to-server IdP address (Docker Compose: `http://idp:4000`)                                                                  |
+| exercise-api           | `RESOURCE_API_URL`           | `http://localhost:5000`                              | Mock resource API                                                                                                                 |
+| idp-server.js          | `IDP_ISSUER`                 | `RENDER_EXTERNAL_URL`, else `http://localhost:$PORT` | Signed into every token's `iss`                                                                                                   |
+| idp-server.js          | `SP_REDIRECT_URIS`           | `http://localhost:8686/api/exercise/callback`        | Comma-separated allowed redirect URIs                                                                                             |
+| resource-api-server.js | `IDP_ISSUER`, `IDP_BASE_URL` | as above                                             | Which IdP's tokens to trust                                                                                                       |
+| both mocks             | `PORT`                       | `4000` / `5000`                                      | Hosts like Render assign this                                                                                                     |
 
 **Hosting the demo (e.g. Render).** Deploy the two mock services from the Dockerfile's `mocks` stage, each with its own start command (`node external/idp-server.js` / `node external/resource-api-server.js`), then set:
 
@@ -165,12 +168,12 @@ Live updates need a real org, with **Lead** selected under Setup → **Change Da
 
 To use a real org, set these (see [`.env.example`](.env.example)):
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `SF_LOGIN_URL` | `http://localhost:4100` | The org's My Domain URL |
-| `SF_CLIENT_ID` | `mock-client-id` | External Client App consumer key |
-| `SF_CLIENT_SECRET` | `mock-client-secret` | External Client App consumer secret |
-| `SF_API_VERSION` | `v66.0` | REST API version |
+| Variable             | Default                          | Purpose                              |
+| -------------------- | -------------------------------- | ------------------------------------ |
+| `SF_LOGIN_URL`       | `http://localhost:4100`          | The org's My Domain URL              |
+| `SF_CLIENT_ID`       | `mock-client-id`                 | External Client App consumer key     |
+| `SF_CLIENT_SECRET`   | `mock-client-secret`             | External Client App consumer secret  |
+| `SF_API_VERSION`     | `v66.0`                          | REST API version                     |
 | `SF_PUBSUB_ENDPOINT` | `api.pubsub.salesforce.com:7443` | Pub/Sub API address for live updates |
 
 ### Code inside Salesforce (Apex)
@@ -208,9 +211,16 @@ To confirm a deploy, open Setup → **Apex Triggers** and check that `LeadTrigge
 
 **Removing it.** Deleting the files and merging does not remove them from the org, because a deploy only adds and updates. This removes them from both the org and your local folder:
 
-```bash
+````bash
 sf project delete source -o exercise -m ApexTrigger:LeadTrigger -m ApexClass:LeadRatingService -m ApexClass:LeadRatingServiceTest
-```
+
+**Cli Trigger Deploy**
+```bash
+cd salesforce
+# Check only: compiles and runs the tests in the org, saves nothing
+sf project deploy start --dry-run -o exercise -d force-app --test-level RunSpecifiedTests --tests LeadRatingServiceTest
+# Deploy: same command without --dry-run
+````
 
 ### Resetting the demo
 
