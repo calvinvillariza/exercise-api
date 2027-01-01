@@ -177,11 +177,39 @@ To use a real org, set these (see [`.env.example`](.env.example)):
 
 [`salesforce/`](salesforce/) is a separate Salesforce CLI project, deployed to the org rather than with this API. `LeadTrigger` runs inside Salesforce whenever leads are inserted, and `LeadRatingService` sets **Rating** on demo requests: Hot if the company already has a lead, otherwise Warm. The mock copies this rule.
 
+**Automatic deploy.** [`.github/workflows/salesforce.yml`](.github/workflows/salesforce.yml) runs when something in `salesforce/` changes:
+
+- **Pull request to `main`:** compiles the Apex and runs its tests in the org, saving nothing.
+- **Merge to `main`:** runs the same tests, then deploys only if they pass.
+
+It logs in the same way the API does, so it needs the same three values as GitHub repository secrets. Each command asks for the value:
+
 ```bash
+gh secret set SF_LOGIN_URL
+gh secret set SF_CLIENT_ID
+gh secret set SF_CLIENT_SECRET
+```
+
+**From your computer.** Useful for checking code before you push:
+
+```bash
+# Once: install the CLI and log in (opens a browser)
+npm install --global @salesforce/cli
+sf org login web --alias exercise --instance-url https://<your-domain>.my.salesforce.com
+
 cd salesforce
-# Check only: compiles and runs the tests in the org, saves nothing
-sf project deploy start --dry-run -o exercise -d force-app --test-level RunSpecifiedTests --tests LeadRatingServiceTest
-# Deploy: same command without --dry-run
+# Check only: saves nothing
+sf project deploy start --dry-run -o exercise -d force-app --test-level RunLocalTests
+# Deploy
+sf project deploy start -o exercise -d force-app --test-level RunLocalTests
+```
+
+To confirm a deploy, open Setup → **Apex Triggers** and check that `LeadTrigger` is active.
+
+**Removing it.** Deleting the files and merging does not remove them from the org, because a deploy only adds and updates. This removes them from both the org and your local folder:
+
+```bash
+sf project delete source -o exercise -m ApexTrigger:LeadTrigger -m ApexClass:LeadRatingService -m ApexClass:LeadRatingServiceTest
 ```
 
 ### Resetting the demo
@@ -222,6 +250,8 @@ The runtime image carries a `HEALTHCHECK` that polls `/healthz`; `docker ps` wil
 
 - **test** — install, lint, typecheck, run the test suite, build
 - **publish** — (only on push to `main`, once `test` passes) builds the `runtime` Docker stage and pushes it to [GitHub Container Registry](https://ghcr.io) as `ghcr.io/calvinvillariza/exercise-api:latest` and `:<commit-sha>`
+
+[`salesforce.yml`](.github/workflows/salesforce.yml) checks and deploys the Apex code separately; see [Code inside Salesforce](#code-inside-salesforce-apex).
 
 Everything runs on GitHub's own free infrastructure — Actions for CI/CD, GHCR for image hosting — no external account or paid service required. [`.github/dependabot.yml`](.github/dependabot.yml) keeps npm and Actions dependencies up to date on a weekly schedule.
 

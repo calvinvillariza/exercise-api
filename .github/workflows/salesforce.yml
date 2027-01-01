@@ -1,0 +1,79 @@
+name: Salesforce
+
+# Pull request: compile the Apex and run its tests in the org, saving nothing.
+# Push to main: the same, then deploy. Separate from ci.yml so that it only runs
+# when Salesforce code changes.
+on:
+  push:
+    branches: [main]
+    paths: ["salesforce/**", ".github/workflows/salesforce.yml"]
+  pull_request:
+    branches: [main]
+    paths: ["salesforce/**", ".github/workflows/salesforce.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time, and never stop a deploy halfway.
+concurrency:
+  group: salesforce-org
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # GitHub gives no secrets to pull requests from forks or Dependabot.
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SF_CLI_VERSION: 2.162.7
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - run: npm install --global "@salesforce/cli@$SF_CLI_VERSION"
+
+      - name: Log in to Salesforce
+        env:
+          SF_LOGIN_URL: ${{ secrets.SF_LOGIN_URL }}
+          SF_CLIENT_ID: ${{ secrets.SF_CLIENT_ID }}
+          SF_CLIENT_SECRET: ${{ secrets.SF_CLIENT_SECRET }}
+        run: |
+          for name in SF_LOGIN_URL SF_CLIENT_ID SF_CLIENT_SECRET; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Repository secret $name is not set. See the README, Code inside Salesforce."
+              exit 1
+            fi
+          done
+
+          # Same client credentials login the API uses.
+          SF_ACCESS_TOKEN=$(curl -sS --fail "$SF_LOGIN_URL/services/oauth2/token" \
+            --data-urlencode "grant_type=client_credentials" \
+            --data-urlencode "client_id=$SF_CLIENT_ID" \
+            --data-urlencode "client_secret=$SF_CLIENT_SECRET" | jq -er .access_token)
+          echo "::add-mask::$SF_ACCESS_TOKEN"
+          export SF_ACCESS_TOKEN
+
+          # This repo's logs are public, so mask the username and org id too.
+          org=$(sf org login access-token --instance-url "$SF_LOGIN_URL" --alias ci --no-prompt --json)
+          echo "::add-mask::$(jq -er .result.username <<< "$org")"
+          echo "::add-mask::$(jq -er .result.orgId <<< "$org")"
+          echo "Logged in."
+
+      - name: Check (pull request) or deploy (main)
+        working-directory: salesforce
+        env:
+          # Only main may change the org, even when started by hand.
+          DRY_RUN: ${{ github.ref == 'refs/heads/main' && 'false' || 'true' }}
+        run: |
+          flags=()
+          if [ "$DRY_RUN" = "true" ]; then flags+=(--dry-run); fi
+          sf project deploy start --target-org ci --source-dir force-app \
+            --test-level RunLocalTests --wait 10 "${flags[@]}"
