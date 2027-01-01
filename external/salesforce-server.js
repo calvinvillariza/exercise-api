@@ -96,7 +96,7 @@ const LEADS = [
   { Name: "Ana Reyes", Company: "Acme Corp", Status: "Open - Not Contacted" },
   { Name: "Sam O'Brien", Company: "O'Brien & Sons", Status: "Working - Contacted" },
   { Name: "Kim Lee", Company: "100% Laptops", Status: "Open - Not Contacted" },
-].map((lead, i) => ({ Id: `00Q00000000000${i + 1}AAA`, ...lead }));
+].map((lead, i) => ({ Id: `00Q00000000000${i + 1}AAA`, Rating: null, ...lead }));
 
 /** Never reused, even after leads are deleted. */
 let nextId = LEADS.length + 1;
@@ -105,7 +105,7 @@ let nextId = LEADS.length + 1;
  * The string literal must be fully escaped, so an injected quote fails to
  * match and gets MALFORMED_QUERY. */
 const LEAD_QUERY =
-  /^SELECT Id, Name, Company, Status FROM Lead(?: WHERE Company LIKE '%((?:[^'\\]|\\.)*)%')? ORDER BY CreatedDate DESC LIMIT (\d+)$/;
+  /^SELECT Id, Name, Company, Status, Rating FROM Lead(?: WHERE Company LIKE '%((?:[^'\\]|\\.)*)%')? ORDER BY CreatedDate DESC LIMIT (\d+)$/;
 
 /** The other supported query: demo requests created since a time. */
 const COUNT_QUERY =
@@ -157,6 +157,7 @@ app.get("/services/data/:version/query", requireToken, (req, res) => {
       Name: lead.Name,
       Company: lead.Company,
       Status: lead.Status,
+      Rating: lead.Rating,
     }));
 
   res.json({ totalSize: records.length, done: true, records });
@@ -221,6 +222,12 @@ app.patch(
         Id: `00Q${String(nextId++).padStart(12, "0")}AAA`,
         ...values,
         Status: "Open - Not Contacted",
+        // Same rule as the Apex trigger (salesforce/, LeadRatingService).
+        Rating: LEADS.some(
+          (l) => l.Company.toLowerCase() === Company.toLowerCase(),
+        )
+          ? "Hot"
+          : "Warm",
         External_Id__c: externalId,
         createdAt: Date.now(),
       };

@@ -28,7 +28,13 @@ export type SalesforceError = {
 };
 
 /** A Lead as Salesforce sends it (field names are PascalCase). */
-type LeadRecord = { Id: string; Name: string; Company: string; Status: string };
+type LeadRecord = {
+  Id: string;
+  Name: string;
+  Company: string;
+  Status: string;
+  Rating: string | null;
+};
 
 const MAX_LEADS = 20;
 /** Salesforce deletes at most 200 records per call. */
@@ -178,7 +184,7 @@ export const createSalesforceClient = (config: SalesforceConfig) => {
     const where = company
       ? ` WHERE Company LIKE '%${escapeSoqlLike(company)}%'`
       : "";
-    const soql = `SELECT Id, Name, Company, Status FROM Lead${where} ORDER BY CreatedDate DESC LIMIT ${MAX_LEADS}`;
+    const soql = `SELECT Id, Name, Company, Status, Rating FROM Lead${where} ORDER BY CreatedDate DESC LIMIT ${MAX_LEADS}`;
     const result = await request<{ records: LeadRecord[] }>(
       `/query?${new URLSearchParams({ q: soql })}`,
     );
@@ -189,6 +195,7 @@ export const createSalesforceClient = (config: SalesforceConfig) => {
         name: r.Name,
         company: r.Company,
         status: r.Status,
+        rating: r.Rating,
       })),
     );
   };
