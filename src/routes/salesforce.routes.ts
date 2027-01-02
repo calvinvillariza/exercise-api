@@ -6,6 +6,7 @@ import {
   resetLimiter,
   searchLimiter,
 } from "../middleware/leadLimits";
+import { accessCodeGuard } from "../middleware/accessCode";
 import { createVisitorLimiter } from "../middleware/visitorLimits";
 
 const salesforceRouter = Router();
@@ -21,12 +22,18 @@ salesforceRouter.post(
   SalesforceController.createLead,
 );
 salesforceRouter.post("/reset", resetLimiter, SalesforceController.reset);
-// Write-only on purpose: visitors are personal data, so no route returns them.
+// Visitors are personal data: anyone may add themselves, but reading them needs
+// the access code.
 salesforceRouter.post(
   "/visitors",
   VisitorController.validateNewVisitor,
   createVisitorLimiter,
   VisitorController.createVisitor,
+);
+salesforceRouter.get(
+  "/visitors",
+  accessCodeGuard,
+  VisitorController.getVisitors,
 );
 
 export default salesforceRouter;

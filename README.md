@@ -51,7 +51,8 @@ npm test             # node:test, via tsx
 | GET    | `/api/exercise/salesforce/leads/limits` | The demo-request limits and what's left of them, so a form can show them before a visitor submits                                                                                     |
 | POST   | `/api/exercise/salesforce/leads`        | Creates a Lead from `{ requestId, firstName?, lastName, company }`. Retrying with the same `requestId` (a UUID) never creates a duplicate                                             |
 | POST   | `/api/exercise/salesforce/reset`        | Deletes the Leads created through this API and restores the demo-request limits. Open to everyone, 5 times per hour per visitor                                                       |
-| POST   | `/api/exercise/salesforce/visitors`     | Stores a portfolio visitor from `{ requestId, name, company, email? }` in a private Salesforce object. Write-only: no endpoint returns visitors. 5 per hour per person                |
+| POST   | `/api/exercise/salesforce/visitors`     | Stores a portfolio visitor from `{ requestId, name, company, email? }` in a private Salesforce object. 5 per hour per person                                                          |
+| GET    | `/api/exercise/salesforce/visitors`     | Lists the stored visitors for the private dashboard. Needs the access code in an `X-Access-Code` header; 5 wrong codes block an address for 15 minutes                                |
 | GET    | `/storage/<filename>`                   | Serves static files placed in the `storage/` directory                                                                                                                                |
 
 All `/api/exercise/*` routes are rate-limited (100 requests/minute per IP) — `cpu-heavy` and `file-io` are deliberately expensive, so this is a real abuse vector once the API is reachable publicly. `/healthz` is exempt, for use by container/orchestrator health probes.

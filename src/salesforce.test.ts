@@ -15,6 +15,7 @@ let config: SalesforceConfig;
 let app: Express;
 let createClient: typeof import("./services/salesforce.service").createSalesforceClient;
 
+const ACCESS_CODE = "test-access-code";
 const credentials = { clientId: "test-id", clientSecret: "test-secret" };
 
 const startMock = () =>
@@ -67,6 +68,7 @@ before(async () => {
   process.env.SF_CLIENT_ID = credentials.clientId;
   process.env.SF_CLIENT_SECRET = credentials.clientSecret;
   process.env.SF_API_VERSION = config.apiVersion;
+  process.env.DASHBOARD_ACCESS_CODE = ACCESS_CODE;
   // Lets a test act as several visitors through X-Forwarded-For.
   process.env.TRUST_PROXY = "1";
 
@@ -408,7 +410,7 @@ describe("POST /api/exercise/salesforce/visitors", () => {
     }
     assert.deepEqual(logged, ["[visitors] api: 400 INVALID_EMAIL_ADDRESS"]);
 
-    assert.equal((await request(app).get(url)).status, 404);
+    assert.equal((await request(app).get(url)).status, 401);
     const dump = await request(app).get("/api/exercise/cache/debug-dump");
     assert.equal(dump.status, 200);
     assert.doesNotMatch(dump.text, /Test Visitor|visitor@example/);
@@ -445,6 +447,76 @@ describe("POST /api/exercise/salesforce/visitors", () => {
     } finally {
       globalThis.fetch = original;
     }
+  });
+});
+
+describe("GET /api/exercise/salesforce/visitors", () => {
+  const url = "/api/exercise/salesforce/visitors";
+  const get = (code: string | undefined, ip: string) => {
+    const req = request(app).get(url).set("X-Forwarded-For", ip);
+    return code === undefined ? req : req.set("X-Access-Code", code);
+  };
+
+  it("returns visitors, newest first, for the right code only", async () => {
+    const res = await get(ACCESS_CODE, "192.0.2.1");
+    assert.equal(res.status, 200);
+    assert.equal(res.headers["cache-control"], "no-store");
+    assert.ok(res.body.visitors.length > 1);
+    assert.deepEqual(Object.keys(res.body.visitors[0]).sort(), [
+      "company",
+      "createdAt",
+      "email",
+      "id",
+      "name",
+    ]);
+    const dates = res.body.visitors.map(
+      (v: { createdAt: string }) => v.createdAt,
+    );
+    assert.deepEqual(dates, [...dates].sort().reverse());
+
+    const wrong = [undefined, "", ACCESS_CODE.slice(0, -1), `${ACCESS_CODE}x`];
+    for (const code of wrong) {
+      const refused = await get(code, "192.0.2.2");
+      assert.equal(refused.status, 401);
+      assert.deepEqual(Object.keys(refused.body), ["error", "message"]);
+    }
+  });
+
+  it("does not accept the code in the URL", async () => {
+    const res = await request(app)
+      .get(`${url}?code=${ACCESS_CODE}&X-Access-Code=${ACCESS_CODE}`)
+      .set("X-Forwarded-For", "192.0.2.3");
+    assert.equal(res.status, 401);
+  });
+
+  it("keeps visitors out of the public cache", async () => {
+    await get(ACCESS_CODE, "192.0.2.1");
+    const dump = await request(app).get("/api/exercise/cache/debug-dump");
+    assert.doesNotMatch(dump.text, /Test Visitor|visitor@example/);
+  });
+
+  it("never counts right codes, but blocks after 5 wrong ones", async () => {
+    const ip = "192.0.2.4";
+    for (let i = 0; i < 8; i++)
+      assert.equal((await get(ACCESS_CODE, ip)).status, 200);
+
+    // At the same time, so guesses can't slip through in parallel.
+    const guesses = await Promise.all(
+      Array.from({ length: 12 }, (_, i) => get(`wrong-code-${i}`, ip)),
+    );
+    assert.equal(guesses.filter((r) => r.status === 401).length, 5);
+    assert.equal(guesses.filter((r) => r.status === 429).length, 7);
+
+    // Blocked means blocked, or a lucky guess would still get in.
+    assert.equal((await get(ACCESS_CODE, ip)).status, 429);
+    assert.equal((await get(ACCESS_CODE, "192.0.2.5")).status, 200);
+  });
+
+  it("limits wrong codes from many addresses together", async () => {
+    let blocked = false;
+    for (let i = 0; i < 51 && !blocked; i++)
+      blocked = (await get("wrong", `192.0.2.${100 + i}`)).status === 429;
+    assert.ok(blocked);
   });
 });
 

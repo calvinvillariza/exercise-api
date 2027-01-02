@@ -9,7 +9,7 @@ import { mapResult } from "../helpers/result.helper";
 import { Inflight } from "../in-flight";
 import { Lead, NewLead } from "../types/lead";
 import { Result } from "../types/result";
-import { NewVisitor } from "../types/visitor";
+import { NewVisitor, Visitor } from "../types/visitor";
 
 const TIMEOUT_MS = 10_000;
 
@@ -39,7 +39,18 @@ type LeadRecord = {
   Rating: string | null;
 };
 
+type VisitorRecord = {
+  Id: string;
+  Name: string;
+  Company__c: string;
+  Email__c: string | null;
+  CreatedDate: string;
+};
+
 const MAX_LEADS = 20;
+/** All of them: no more than MAX_STORED_VISITORS are accepted. Salesforce
+ * returns up to 2,000 records without paging. */
+const MAX_VISITORS = 2000;
 /** Salesforce deletes at most 200 records per call. */
 const DELETE_BATCH = 200;
 /** Stops a reset from running forever; 2,000 leads is about all a Developer
@@ -302,8 +313,7 @@ export const createSalesforceClient = (config: SalesforceConfig) => {
   };
 
   /** Same upsert as upsertLead, into a separate private object: leads are
-   * public here and "Reset demo" deletes them. There is deliberately no method
-   * that reads visitors back; they're only viewed inside Salesforce. */
+   * public here and "Reset demo" deletes them. */
   const upsertVisitor = (visitor: NewVisitor) =>
     request<{ created: boolean }>(
       `/sobjects/Portfolio_Visitor__c/External_Id__c/${visitor.requestId}`,
@@ -318,6 +328,26 @@ export const createSalesforceClient = (config: SalesforceConfig) => {
       },
     );
 
+  /** Every stored visitor, newest first. Personal data: use it only behind
+   * accessCodeGuard. */
+  const getVisitors = async (): Promise<Result<Visitor[], SalesforceError>> => {
+    const soql = `SELECT Id, Name, Company__c, Email__c, CreatedDate FROM Portfolio_Visitor__c ORDER BY CreatedDate DESC LIMIT ${MAX_VISITORS}`;
+    const result = await request<{ records: VisitorRecord[] }>(
+      `/query?${new URLSearchParams({ q: soql })}`,
+    );
+
+    return mapResult(result, ({ records }) =>
+      records.map((r) => ({
+        id: r.Id,
+        name: r.Name,
+        company: r.Company__c,
+        email: r.Email__c,
+        // Salesforce sends "+0000", which not every browser can parse.
+        createdAt: new Date(r.CreatedDate).toISOString(),
+      })),
+    );
+  };
+
   return {
     getSession,
     dropSession,
@@ -328,6 +358,7 @@ export const createSalesforceClient = (config: SalesforceConfig) => {
     deleteDemoRequests,
     countVisitors,
     upsertVisitor,
+    getVisitors,
   };
 };
 

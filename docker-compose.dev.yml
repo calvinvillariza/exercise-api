@@ -11,6 +11,8 @@ services:
       - IDP_BASE_URL=http://idp:4000
       - RESOURCE_API_URL=http://resource-api:5000
       - SF_LOGIN_URL=http://salesforce:4100
+      # From .env if set there, otherwise local-dev-code.
+      - DASHBOARD_ACCESS_CODE=${DASHBOARD_ACCESS_CODE:-local-dev-code}
     volumes:
       - ./src:/app/src
       - ./proto:/app/proto

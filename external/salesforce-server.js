@@ -94,9 +94,17 @@ app.get("/services/data/:version/limits", requireToken, (req, res) => {
 /** Fake people only. Newest first, like the query's ORDER BY. */
 const LEADS = [
   { Name: "Ana Reyes", Company: "Acme Corp", Status: "Open - Not Contacted" },
-  { Name: "Sam O'Brien", Company: "O'Brien & Sons", Status: "Working - Contacted" },
+  {
+    Name: "Sam O'Brien",
+    Company: "O'Brien & Sons",
+    Status: "Working - Contacted",
+  },
   { Name: "Kim Lee", Company: "100% Laptops", Status: "Open - Not Contacted" },
-].map((lead, i) => ({ Id: `00Q00000000000${i + 1}AAA`, Rating: null, ...lead }));
+].map((lead, i) => ({
+  Id: `00Q00000000000${i + 1}AAA`,
+  Rating: null,
+  ...lead,
+}));
 
 /** Never reused, even after leads are deleted. */
 let nextId = LEADS.length + 1;
@@ -113,10 +121,27 @@ const COUNT_QUERY =
 
 /** Portfolio visitors: kept apart from leads, like the real custom object. */
 const VISITORS = [];
+const VISITOR_LIST_QUERY =
+  /^SELECT Id, Name, Company__c, Email__c, CreatedDate FROM Portfolio_Visitor__c ORDER BY CreatedDate DESC LIMIT (\d+)$/;
 const VISITOR_COUNT_QUERY =
   /^SELECT COUNT\(\) FROM Portfolio_Visitor__c WHERE External_Id__c != '([0-9a-f-]+)'(?: AND CreatedDate >= (\S+))?$/;
 
 app.get("/services/data/:version/query", requireToken, (req, res) => {
+  const list = VISITOR_LIST_QUERY.exec(String(req.query.q ?? ""));
+  if (list) {
+    const records = [...VISITORS]
+      .reverse()
+      .slice(0, Number(list[1]))
+      .map(({ Id, Name, Company__c, Email__c, createdAt }) => ({
+        Id,
+        Name,
+        Company__c,
+        Email__c: Email__c ?? null,
+        CreatedDate: new Date(createdAt).toISOString().replace("Z", "+0000"),
+      }));
+    return res.json({ totalSize: records.length, done: true, records });
+  }
+
   const visitors = VISITOR_COUNT_QUERY.exec(String(req.query.q ?? ""));
   if (visitors) {
     const since = visitors[2] ? Date.parse(visitors[2]) : 0;
@@ -153,7 +178,8 @@ app.get("/services/data/:version/query", requireToken, (req, res) => {
   if (!match)
     return res.status(400).json([
       {
-        message: "unexpected token (this mock supports only exercise-api's queries)",
+        message:
+          "unexpected token (this mock supports only exercise-api's queries)",
         errorCode: "MALFORMED_QUERY",
       },
     ]);
@@ -299,7 +325,7 @@ app.patch(
   },
 );
 
-/** Mock-only: what was stored, as exercise-api has no way to read it back. */
+/** Mock-only: what was stored, without needing the access code. */
 app.get("/mock/visitors", (req, res) => res.json(VISITORS));
 
 /** Mock-only: expires every token, to watch exercise-api recover from a 401. */
@@ -310,5 +336,7 @@ app.post("/mock/expire-tokens", (req, res) => {
 });
 
 const server = app.listen(PORT, () => {
-  console.log(`mock Salesforce running at http://localhost:${server.address().port}`);
+  console.log(
+    `mock Salesforce running at http://localhost:${server.address().port}`,
+  );
 });
