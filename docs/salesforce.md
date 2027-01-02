@@ -65,11 +65,19 @@ Anyone can call it, so visitors aren't stuck when the daily limit is used up. It
 `POST /visitors` stores people who leave their details on the portfolio. This is personal data, so it's handled differently from the public Leads demo:
 
 - **Separate private object:** `Portfolio_Visitor__c`, not Lead. "Reset demo" can't delete it and the Leads list can't show it.
-- **Write-only:** no endpoint returns visitors, and they never enter the cache or the logs (only Salesforce's error code is logged).
+- **Protected:** reading visitors needs an access code. They never enter the cache or the logs (only Salesforce's error code is logged).
 - **Limits:** 5 entries per hour per person, 20 per UTC day, and 1,000 stored at once.
 - **Deleted after 90 days:** the Apex class `VisitorCleanup` runs daily. The portfolio's privacy note promises this, so change both together.
 
-**Viewing them.** Log in to Salesforce, then open the **Portfolio Visitors** dashboard (App Launcher → Dashboards → All Folders → Portfolio Visitors) and click **Refresh**. To delete one person's entry on request, open the **Portfolio Visitors** tab.
+**Viewing them on the portfolio.** Open `/dashboard` on the portfolio site and enter the access code. It isn't linked from the menu, and it asks for the code on every visit. The API compares it with `DASHBOARD_ACCESS_CODE`:
+
+- **Where to set it:** on Render, in the API service under **Environment**. Never in the client, whose code is public.
+- **Use at least 8 characters, and random ones.** The code is the only protection. If it's missing or shorter, the dashboard is switched off. `openssl rand -base64 18` makes a good one.
+- **Locally,** put it in `.env`, then run `docker compose -f docker-compose.dev.yml up -d` so the container gets it. Without it, the code is `local-dev-code`.
+- **To change it,** edit the variable on Render. The old code stops working once the API restarts.
+- **Wrong codes:** 5 in 15 minutes block that address, and 50 in an hour from everyone block the page for all.
+
+**Viewing them in Salesforce.** Log in to Salesforce, then open the **Portfolio Visitors** dashboard (App Launcher → Dashboards → All Folders → Portfolio Visitors) and click **Refresh**. To delete one person's entry on request, open the **Portfolio Visitors** tab.
 
 ## What's in `salesforce/`
 

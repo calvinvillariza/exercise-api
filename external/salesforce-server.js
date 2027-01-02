@@ -113,10 +113,27 @@ const COUNT_QUERY =
 
 /** Portfolio visitors: kept apart from leads, like the real custom object. */
 const VISITORS = [];
+const VISITOR_LIST_QUERY =
+  /^SELECT Id, Name, Company__c, Email__c, CreatedDate FROM Portfolio_Visitor__c ORDER BY CreatedDate DESC LIMIT (\d+)$/;
 const VISITOR_COUNT_QUERY =
   /^SELECT COUNT\(\) FROM Portfolio_Visitor__c WHERE External_Id__c != '([0-9a-f-]+)'(?: AND CreatedDate >= (\S+))?$/;
 
 app.get("/services/data/:version/query", requireToken, (req, res) => {
+  const list = VISITOR_LIST_QUERY.exec(String(req.query.q ?? ""));
+  if (list) {
+    const records = [...VISITORS]
+      .reverse()
+      .slice(0, Number(list[1]))
+      .map(({ Id, Name, Company__c, Email__c, createdAt }) => ({
+        Id,
+        Name,
+        Company__c,
+        Email__c: Email__c ?? null,
+        CreatedDate: new Date(createdAt).toISOString().replace("Z", "+0000"),
+      }));
+    return res.json({ totalSize: records.length, done: true, records });
+  }
+
   const visitors = VISITOR_COUNT_QUERY.exec(String(req.query.q ?? ""));
   if (visitors) {
     const since = visitors[2] ? Date.parse(visitors[2]) : 0;
@@ -299,7 +316,7 @@ app.patch(
   },
 );
 
-/** Mock-only: what was stored, as exercise-api has no way to read it back. */
+/** Mock-only: what was stored, without needing the access code. */
 app.get("/mock/visitors", (req, res) => res.json(VISITORS));
 
 /** Mock-only: expires every token, to watch exercise-api recover from a 401. */

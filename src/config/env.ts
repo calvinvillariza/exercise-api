@@ -85,6 +85,11 @@ export const SF_API_VERSION = readEnv("SF_API_VERSION", "v66.0");
 export const SF_PUBSUB_ENDPOINT =
   process.env.SF_PUBSUB_ENDPOINT?.trim() || "api.pubsub.salesforce.com:7443";
 
+/** Opens the visitor dashboard. Unset means the dashboard is switched off, so
+ * there is no default to report. */
+export const DASHBOARD_ACCESS_CODE =
+  process.env.DASHBOARD_ACCESS_CODE?.trim() ?? "";
+
 /** Express "trust proxy" setting: how many proxy hops sit in front of us.
  * Behind a proxy, every request arrives from the proxy's IP, so without this
  * the rate limiter would lump all visitors into one bucket. Trusting proxy
