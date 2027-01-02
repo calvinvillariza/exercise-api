@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Report xmlns="http://soap.sforce.com/2006/04/metadata">
+    <columns><field>CUST_NAME</field></columns>
+    <columns><field>Portfolio_Visitor__c.Company__c</field></columns>
+    <columns><field>Portfolio_Visitor__c.Email__c</field></columns>
+    <columns><field>CUST_CREATED_DATE</field></columns>
+    <format>Tabular</format>
+    <name>Newest Visitors</name>
+    <reportType>CustomEntity$Portfolio_Visitor__c</reportType>
+    <rowLimit>20</rowLimit>
+    <scope>organization</scope>
+    <showDetails>true</showDetails>
+    <timeFrameFilter>
+        <dateColumn>CUST_CREATED_DATE</dateColumn>
+        <interval>INTERVAL_CUSTOM</interval>
+    </timeFrameFilter>
+    <sortColumn>CUST_CREATED_DATE</sortColumn>
+    <sortOrder>Desc</sortOrder>
+</Report>

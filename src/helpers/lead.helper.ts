@@ -1,7 +1,7 @@
 import { NewLead } from "../types/lead";
 import { Result } from "../types/result";
 
-const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+export const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /** Validates an untrusted request body. The UUID check also makes `requestId`
  * safe to put in a URL path and a SOQL string. */

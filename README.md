@@ -51,6 +51,7 @@ npm test             # node:test, via tsx
 | GET    | `/api/exercise/salesforce/leads/limits` | The demo-request limits and what's left of them, so a form can show them before a visitor submits                                                                                     |
 | POST   | `/api/exercise/salesforce/leads`        | Creates a Lead from `{ requestId, firstName?, lastName, company }`. Retrying with the same `requestId` (a UUID) never creates a duplicate                                             |
 | POST   | `/api/exercise/salesforce/reset`        | Deletes the Leads created through this API and restores the demo-request limits. Open to everyone, 5 times per hour per visitor                                                       |
+| POST   | `/api/exercise/salesforce/visitors`     | Stores a portfolio visitor from `{ requestId, name, company, email? }` in a private Salesforce object. Write-only: no endpoint returns visitors. 5 per hour per person                |
 | GET    | `/storage/<filename>`                   | Serves static files placed in the `storage/` directory                                                                                                                                |
 
 All `/api/exercise/*` routes are rate-limited (100 requests/minute per IP) — `cpu-heavy` and `file-io` are deliberately expensive, so this is a real abuse vector once the API is reachable publicly. `/healthz` is exempt, for use by container/orchestrator health probes.
@@ -143,7 +144,7 @@ The mock IdP generates a new signing key on every start. If it restarts (for exa
 
 ## Salesforce demo
 
-`GET /api/exercise/salesforce/status` connects to Salesforce server-to-server, using the OAuth 2.0 client credentials flow (no user or browser involved). By default it talks to a mock, `external/salesforce-server.js`, on port 4100:
+The API connects to Salesforce to list, create and reset demo Leads, show live updates, and privately store portfolio visitors. By default it talks to a local mock, so no Salesforce account is needed:
 
 ```bash
 node external/salesforce-server.js
@@ -151,86 +152,7 @@ npm run dev
 curl http://localhost:8686/api/exercise/salesforce/status
 ```
 
-What `src/services/salesforce.service.ts` demonstrates:
-
-- **Token reuse:** one token serves every request, and concurrent requests without a token share a single token call.
-- **Refresh on 401:** the token response doesn't say when it expires, so a `401` triggers one new token and one retry. To see it, run `curl -X POST http://localhost:4100/mock/expire-tokens`, wait 30s for the cached status to expire, and call the endpoint again.
-- **SOQL injection:** the query endpoint has no bind parameters, so `?company=` is escaped before it goes into the query (`src/helpers/soql.helper.ts`).
-- **Quota protection:** the plain list is cached, and searches have their own tighter rate limit, because every search uses up daily API quota.
-- **Safe retries:** `POST /leads` upserts by an External ID (the client's `requestId`), so a retry after a timeout updates the same Lead instead of adding another.
-- **Visible limits:** 5 demo requests per hour per visitor, and 20 per UTC day for everyone. `GET /leads/limits` shows what's left, every successful `POST` repeats it, and a `429` says when to try again. The daily count is read from Salesforce, so a restart doesn't reset it.
-- **Live updates:** `src/services/leadStream.service.ts` subscribes to Lead changes (Change Data Capture) through Salesforce's gRPC Pub/Sub API. Browsers that send `{ "type": "watch-leads" }` over the WebSocket get `leads-live` and `leads-changed` messages, then reload the list. Messages carry no lead data. After a disconnect it reconnects and pages reload, so no replay position has to be stored.
-- **Token privacy:** the token stays out of the shared cache, because `/cache/debug-dump` is public.
-
-`POST /leads` needs a custom field on Lead in the org: type **Text(36)**, API name `External_Id__c`, with **Unique** and **External ID** ticked.
-
-Live updates need a real org, with **Lead** selected under Setup → **Change Data Capture**. They stay off when using the mock.
-
-To use a real org, set these (see [`.env.example`](.env.example)):
-
-| Variable             | Default                          | Purpose                              |
-| -------------------- | -------------------------------- | ------------------------------------ |
-| `SF_LOGIN_URL`       | `http://localhost:4100`          | The org's My Domain URL              |
-| `SF_CLIENT_ID`       | `mock-client-id`                 | External Client App consumer key     |
-| `SF_CLIENT_SECRET`   | `mock-client-secret`             | External Client App consumer secret  |
-| `SF_API_VERSION`     | `v66.0`                          | REST API version                     |
-| `SF_PUBSUB_ENDPOINT` | `api.pubsub.salesforce.com:7443` | Pub/Sub API address for live updates |
-
-### Code inside Salesforce (Apex)
-
-[`salesforce/`](salesforce/) is a separate Salesforce CLI project, deployed to the org rather than with this API. `LeadTrigger` runs inside Salesforce whenever leads are inserted, and `LeadRatingService` sets **Rating** on demo requests: Hot if the company already has a lead, otherwise Warm. The mock copies this rule.
-
-**Automatic deploy.** [`.github/workflows/salesforce.yml`](.github/workflows/salesforce.yml) runs when something in `salesforce/` changes:
-
-- **Pull request to `main`:** compiles the Apex and runs its tests in the org, saving nothing.
-- **Merge to `main`:** runs the same tests, then deploys only if they pass.
-
-It logs in the same way the API does, so it needs the same three values as GitHub repository secrets. Each command asks for the value:
-
-```bash
-gh secret set SF_LOGIN_URL
-gh secret set SF_CLIENT_ID
-gh secret set SF_CLIENT_SECRET
-```
-
-**From your computer.** Useful for checking code before you push:
-
-```bash
-# Once: install the CLI and log in (opens a browser)
-npm install --global @salesforce/cli
-sf org login web --alias exercise --instance-url https://<your-domain>.my.salesforce.com
-
-cd salesforce
-# Check only: saves nothing
-sf project deploy start --dry-run -o exercise -d force-app --test-level RunLocalTests
-# Deploy
-sf project deploy start -o exercise -d force-app --test-level RunLocalTests
-```
-
-To confirm a deploy, open Setup → **Apex Triggers** and check that `LeadTrigger` is active.
-
-**Removing it.** Deleting the files and merging does not remove them from the org, because a deploy only adds and updates. This removes them from both the org and your local folder:
-
-````bash
-sf project delete source -o exercise -m ApexTrigger:LeadTrigger -m ApexClass:LeadRatingService -m ApexClass:LeadRatingServiceTest
-
-**Cli Trigger Deploy**
-```bash
-cd salesforce
-# Check only: compiles and runs the tests in the org, saves nothing
-sf project deploy start --dry-run -o exercise -d force-app --test-level RunSpecifiedTests --tests LeadRatingServiceTest
-# Deploy: same command without --dry-run
-````
-
-### Resetting the demo
-
-```bash
-curl -X POST http://localhost:8686/api/exercise/salesforce/reset
-```
-
-This deletes every Lead that has an `External_Id__c` (the ones created through this API) and restores the hourly and daily limits. Leads added directly in Salesforce are kept.
-
-Anyone can call it, so visitors aren't stuck when the daily limit is used up. It's limited to 5 resets per hour per visitor, because looping create and reset would otherwise use up the org's daily API quota.
+Using a real org, deploying, downloading changes and the visitor dashboard are covered in [docs/salesforce.md](https://github.com/calvinvillariza/exercise-api/blob/main/docs/salesforce.md).
 
 ## Docker
 
@@ -261,7 +183,7 @@ The runtime image carries a `HEALTHCHECK` that polls `/healthz`; `docker ps` wil
 - **test** — install, lint, typecheck, run the test suite, build
 - **publish** — (only on push to `main`, once `test` passes) builds the `runtime` Docker stage and pushes it to [GitHub Container Registry](https://ghcr.io) as `ghcr.io/calvinvillariza/exercise-api:latest` and `:<commit-sha>`
 
-[`salesforce.yml`](.github/workflows/salesforce.yml) checks and deploys the Apex code separately; see [Code inside Salesforce](#code-inside-salesforce-apex).
+[`salesforce.yml`](.github/workflows/salesforce.yml) checks and deploys `salesforce/` separately; see [Deploy to the org](https://github.com/calvinvillariza/exercise-api/blob/main/docs/salesforce.md#deploy-to-the-org).
 
 Everything runs on GitHub's own free infrastructure — Actions for CI/CD, GHCR for image hosting — no external account or paid service required. [`.github/dependabot.yml`](.github/dependabot.yml) keeps npm and Actions dependencies up to date on a weekly schedule.
 
@@ -309,6 +231,7 @@ src/
   app.test.ts                  # supertest integration checks against app.ts
   server.ts                   # entrypoint, starts the HTTP server + WebSocket server, graceful shutdown
 storage/                      # static files served at /storage (gitignored, .gitkeep only)
+docs/salesforce.md            # everything about Salesforce: setup, deploy, download, visitors
 external/
   idp-server.js                # mock OIDC Identity Provider for the SSO demo (port 4000)
   resource-api-server.js       # mock resource API that verifies tokens from idp-server.js (port 5000)

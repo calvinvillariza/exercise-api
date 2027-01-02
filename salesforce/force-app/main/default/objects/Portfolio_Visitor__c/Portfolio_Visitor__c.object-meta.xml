@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomObject xmlns="http://soap.sforce.com/2006/04/metadata">
+    <label>Portfolio Visitor</label>
+    <pluralLabel>Portfolio Visitors</pluralLabel>
+    <description>People who chose to leave their details on the portfolio. Personal data: deleted after 90 days by VisitorCleanup.</description>
+    <nameField>
+        <label>Visitor Name</label>
+        <type>Text</type>
+    </nameField>
+    <deploymentStatus>Deployed</deploymentStatus>
+    <sharingModel>Private</sharingModel>
+    <enableReports>true</enableReports>
+</CustomObject>

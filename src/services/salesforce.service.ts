@@ -9,6 +9,7 @@ import { mapResult } from "../helpers/result.helper";
 import { Inflight } from "../in-flight";
 import { Lead, NewLead } from "../types/lead";
 import { Result } from "../types/result";
+import { NewVisitor } from "../types/visitor";
 
 const TIMEOUT_MS = 10_000;
 
@@ -21,10 +22,12 @@ export type SalesforceConfig = {
 
 /** `auth`: our credentials or token were refused. `unavailable`: no usable
  * reply (network, timeout, non-JSON). `api`: Salesforce rejected the request.
- * `detail` is for server logs, not for API responses. */
+ * `detail` is for server logs, not for API responses. It can repeat what was
+ * sent, so for personal data log only `code` (e.g. "400 INVALID_EMAIL_ADDRESS"). */
 export type SalesforceError = {
   kind: "auth" | "unavailable" | "api";
   detail: string;
+  code?: string;
 };
 
 /** A Lead as Salesforce sends it (field names are PascalCase). */
@@ -49,6 +52,12 @@ export type Session = {
   instanceUrl: string;
   orgId: string;
 };
+/** Salesforce reports errors as an array of `{ errorCode, message }`. */
+const errorCode = (status: number, body: unknown) =>
+  [status, ...(Array.isArray(body) ? body.map((e) => e?.errorCode) : [])].join(
+    " ",
+  );
+
 type JsonResponse = { status: number; ok: boolean; body: unknown };
 
 const fetchJson = async (
@@ -161,11 +170,14 @@ export const createSalesforceClient = (config: SalesforceConfig) => {
 
       const detail = `${init.method ?? "GET"} ${path} failed (${res.value.status}): ${JSON.stringify(res.value.body)}`;
 
+      const code = errorCode(res.value.status, res.value.body);
+
       if (res.value.status !== 401)
-        return { ok: false, error: { kind: "api", detail } };
+        return { ok: false, error: { kind: "api", detail, code } };
 
       dropSession(used);
-      if (attempt === 2) return { ok: false, error: { kind: "auth", detail } };
+      if (attempt === 2)
+        return { ok: false, error: { kind: "auth", detail, code } };
     }
   };
 
@@ -274,6 +286,38 @@ export const createSalesforceClient = (config: SalesforceConfig) => {
     return { ok: true, value: { deleted, complete: false } };
   };
 
+  /** How many portfolio visitors are stored, optionally only since `since`, not
+   * counting `exceptRequestId` (must be a validated UUID). */
+  const countVisitors = async (
+    exceptRequestId: string,
+    since?: Date,
+  ): Promise<Result<number, SalesforceError>> => {
+    const from = since ? ` AND CreatedDate >= ${since.toISOString()}` : "";
+    const soql = `SELECT COUNT() FROM Portfolio_Visitor__c WHERE External_Id__c != '${exceptRequestId}'${from}`;
+    const result = await request<{ totalSize: number }>(
+      `/query?${new URLSearchParams({ q: soql })}`,
+    );
+
+    return mapResult(result, ({ totalSize }) => totalSize);
+  };
+
+  /** Same upsert as upsertLead, into a separate private object: leads are
+   * public here and "Reset demo" deletes them. There is deliberately no method
+   * that reads visitors back; they're only viewed inside Salesforce. */
+  const upsertVisitor = (visitor: NewVisitor) =>
+    request<{ created: boolean }>(
+      `/sobjects/Portfolio_Visitor__c/External_Id__c/${visitor.requestId}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          Name: visitor.name,
+          Company__c: visitor.company,
+          Email__c: visitor.email || null,
+        }),
+      },
+    );
+
   return {
     getSession,
     dropSession,
@@ -282,6 +326,8 @@ export const createSalesforceClient = (config: SalesforceConfig) => {
     countDemoRequests,
     upsertLead,
     deleteDemoRequests,
+    countVisitors,
+    upsertVisitor,
   };
 };
 

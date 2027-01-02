@@ -327,6 +327,127 @@ describe("POST /api/exercise/salesforce/leads", () => {
   });
 });
 
+describe("POST /api/exercise/salesforce/visitors", () => {
+  const url = "/api/exercise/salesforce/visitors";
+  const newVisitor = () => ({
+    requestId: randomUUID(),
+    name: "Test Visitor",
+    company: "Example Ltd",
+    email: "visitor@example.com",
+  });
+  const post = (body: object, ip: string) =>
+    request(app).post(url).set("X-Forwarded-For", ip).send(body);
+  const stored = async () =>
+    (await (await fetch(`${config.loginUrl}/mock/visitors`)).json()) as Record<
+      string,
+      string
+    >[];
+
+  it("stores a visitor once, even on double-click and retry", async () => {
+    const ip = "203.0.113.1";
+    const visitor = newVisitor();
+
+    const replies = await Promise.all([post(visitor, ip), post(visitor, ip)]);
+    replies.push(await post(visitor, ip));
+    for (const res of replies) {
+      assert.equal(res.status, 200);
+      assert.deepEqual(res.body, { received: true });
+    }
+
+    const matches = (await stored()).filter(
+      (v) => v.External_Id__c === visitor.requestId,
+    );
+    assert.equal(matches.length, 1);
+    assert.equal(matches[0]!.Name, visitor.name);
+    assert.equal(matches[0]!.Company__c, visitor.company);
+    assert.equal(matches[0]!.Email__c, visitor.email);
+  });
+
+  it("accepts a visitor without an email", async () => {
+    const visitor = { ...newVisitor(), email: undefined };
+    assert.equal((await post(visitor, "203.0.113.2")).status, 200);
+    assert.equal((await stored()).pop()!.Email__c, null);
+  });
+
+  it("rejects bad input without using up the limit", async () => {
+    const ip = "203.0.113.3";
+    const bad = [
+      {},
+      { ...newVisitor(), requestId: "x' OR Name != '" },
+      { ...newVisitor(), name: "  " },
+      { ...newVisitor(), company: ["a"] },
+      { ...newVisitor(), name: "a".repeat(81) },
+      { ...newVisitor(), email: "not-an-email" },
+      { ...newVisitor(), email: `${"a".repeat(80)}@example.com` },
+    ];
+    for (const body of bad) {
+      const res = await post(body, ip);
+      assert.equal(res.status, 400);
+      assert.equal(res.body.error, "invalid_input");
+    }
+
+    const visitor = newVisitor();
+    for (let i = 0; i < 5; i++)
+      assert.equal((await post(visitor, ip)).status, 200);
+    const blocked = await post(visitor, ip);
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.body.error, "visitor_limit");
+  });
+
+  it("never returns, caches or logs visitor data", async () => {
+    const logged: string[] = [];
+    const original = console.error;
+    console.error = (...args) => logged.push(args.join(" "));
+    try {
+      const refused = { ...newVisitor(), email: "secret@example.invalid" };
+      const res = await post(refused, "203.0.113.4");
+      assert.equal(res.status, 502);
+      assert.deepEqual(res.body, { error: "api" });
+    } finally {
+      console.error = original;
+    }
+    assert.deepEqual(logged, ["[visitors] api: 400 INVALID_EMAIL_ADDRESS"]);
+
+    assert.equal((await request(app).get(url)).status, 404);
+    const dump = await request(app).get("/api/exercise/cache/debug-dump");
+    assert.equal(dump.status, 200);
+    assert.doesNotMatch(dump.text, /Test Visitor|visitor@example/);
+  });
+
+  it("stops at the daily limit, but still accepts a retry", async () => {
+    const client = createClient(config);
+    const visitor = newVisitor();
+    assert.equal((await post(visitor, "203.0.113.5")).status, 200);
+
+    for (let i = (await stored()).length; i < 20; i++)
+      assert.ok((await client.upsertVisitor(newVisitor())).ok);
+
+    const blocked = await post(newVisitor(), "203.0.113.5");
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.body.error, "visitors_full");
+    assert.equal((await post(visitor, "203.0.113.5")).status, 200);
+  });
+
+  it("stops when 1,000 are stored, whatever day they came", async () => {
+    const original = globalThis.fetch;
+    let total = 999;
+    // Pretends nobody came today but `total` are already stored.
+    globalThis.fetch = (input, init) => {
+      const q = new URL(String(input)).searchParams.get("q");
+      if (!q) return original(input, init);
+      const totalSize = q.includes("CreatedDate") ? 0 : total;
+      return Promise.resolve(Response.json({ totalSize, records: [] }));
+    };
+    try {
+      assert.equal((await post(newVisitor(), "203.0.113.6")).status, 200);
+      total = 1000;
+      assert.equal((await post(newVisitor(), "203.0.113.6")).status, 429);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});
+
 // Runs last: the daily limit is used up by now, so this also proves it recovers.
 describe("POST /api/exercise/salesforce/reset", () => {
   const base = "/api/exercise/salesforce";
@@ -336,6 +457,11 @@ describe("POST /api/exercise/salesforce/reset", () => {
     (await request(app).get(`${base}/leads`)).body.leads as { name: string }[];
 
   it("deletes only leads created here and restores all limits", async () => {
+    const countVisitors = async () =>
+      (await (await fetch(`${config.loginUrl}/mock/visitors`)).json()).length;
+    const visitors = await countVisitors();
+    assert.ok(visitors > 0);
+
     // More than one batch of 200, to cover the loop.
     const client = createClient(config);
     for (let i = 0; i < 200; i += 50)
@@ -358,6 +484,9 @@ describe("POST /api/exercise/salesforce/reset", () => {
       (await leads()).map((l) => l.name),
       ["Ana Reyes", "Sam O'Brien", "Kim Lee"],
     );
+
+    // Portfolio visitors are not leads, so a reset must leave them alone.
+    assert.equal(await countVisitors(), visitors);
 
     // This visitor had used up their hourly limit in an earlier test.
     const { limits } = (
