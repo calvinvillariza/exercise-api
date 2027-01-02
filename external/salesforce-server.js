@@ -94,9 +94,17 @@ app.get("/services/data/:version/limits", requireToken, (req, res) => {
 /** Fake people only. Newest first, like the query's ORDER BY. */
 const LEADS = [
   { Name: "Ana Reyes", Company: "Acme Corp", Status: "Open - Not Contacted" },
-  { Name: "Sam O'Brien", Company: "O'Brien & Sons", Status: "Working - Contacted" },
+  {
+    Name: "Sam O'Brien",
+    Company: "O'Brien & Sons",
+    Status: "Working - Contacted",
+  },
   { Name: "Kim Lee", Company: "100% Laptops", Status: "Open - Not Contacted" },
-].map((lead, i) => ({ Id: `00Q00000000000${i + 1}AAA`, Rating: null, ...lead }));
+].map((lead, i) => ({
+  Id: `00Q00000000000${i + 1}AAA`,
+  Rating: null,
+  ...lead,
+}));
 
 /** Never reused, even after leads are deleted. */
 let nextId = LEADS.length + 1;
@@ -170,7 +178,8 @@ app.get("/services/data/:version/query", requireToken, (req, res) => {
   if (!match)
     return res.status(400).json([
       {
-        message: "unexpected token (this mock supports only exercise-api's queries)",
+        message:
+          "unexpected token (this mock supports only exercise-api's queries)",
         errorCode: "MALFORMED_QUERY",
       },
     ]);
@@ -327,5 +336,7 @@ app.post("/mock/expire-tokens", (req, res) => {
 });
 
 const server = app.listen(PORT, () => {
-  console.log(`mock Salesforce running at http://localhost:${server.address().port}`);
+  console.log(
+    `mock Salesforce running at http://localhost:${server.address().port}`,
+  );
 });
