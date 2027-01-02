@@ -111,7 +111,21 @@ const LEAD_QUERY =
 const COUNT_QUERY =
   /^SELECT COUNT\(\) FROM Lead WHERE External_Id__c != null AND CreatedDate >= (\S+)(?: AND External_Id__c != '([0-9a-f-]+)')?$/;
 
+/** Portfolio visitors: kept apart from leads, like the real custom object. */
+const VISITORS = [];
+const VISITOR_COUNT_QUERY =
+  /^SELECT COUNT\(\) FROM Portfolio_Visitor__c WHERE External_Id__c != '([0-9a-f-]+)'(?: AND CreatedDate >= (\S+))?$/;
+
 app.get("/services/data/:version/query", requireToken, (req, res) => {
+  const visitors = VISITOR_COUNT_QUERY.exec(String(req.query.q ?? ""));
+  if (visitors) {
+    const since = visitors[2] ? Date.parse(visitors[2]) : 0;
+    const totalSize = VISITORS.filter(
+      (v) => v.External_Id__c !== visitors[1] && v.createdAt >= since,
+    ).length;
+    return res.json({ totalSize, done: true, records: [] });
+  }
+
   const ids =
     /^SELECT Id FROM Lead WHERE External_Id__c != null LIMIT (\d+)$/.exec(
       String(req.query.q ?? ""),
@@ -239,6 +253,54 @@ app.patch(
       .json({ id: lead.Id, success: true, errors: [], created });
   },
 );
+
+app.patch(
+  "/services/data/:version/sobjects/Portfolio_Visitor__c/External_Id__c/:externalId",
+  requireToken,
+  (req, res) => {
+    const { Name, Company__c, Email__c } = req.body ?? {};
+
+    if (!Name || !Company__c)
+      return res.status(400).json([
+        {
+          message: "Required fields are missing: [Name, Company__c]",
+          errorCode: "REQUIRED_FIELD_MISSING",
+          fields: ["Name", "Company__c"],
+        },
+      ]);
+    // Like the real thing, the message repeats the address. Tests use this to
+    // check that exercise-api doesn't log it.
+    if (Email__c && Email__c.endsWith(".invalid"))
+      return res.status(400).json([
+        {
+          message: `Email: invalid email address: ${Email__c}`,
+          errorCode: "INVALID_EMAIL_ADDRESS",
+          fields: ["Email__c"],
+        },
+      ]);
+
+    const { externalId } = req.params;
+    let visitor = VISITORS.find((v) => v.External_Id__c === externalId);
+    const created = !visitor;
+
+    if (!visitor) {
+      visitor = {
+        Id: `a00${String(VISITORS.length + 1).padStart(12, "0")}AAA`,
+        External_Id__c: externalId,
+        createdAt: Date.now(),
+      };
+      VISITORS.push(visitor);
+    }
+    Object.assign(visitor, { Name, Company__c, Email__c });
+
+    res
+      .status(created ? 201 : 200)
+      .json({ id: visitor.Id, success: true, errors: [], created });
+  },
+);
+
+/** Mock-only: what was stored, as exercise-api has no way to read it back. */
+app.get("/mock/visitors", (req, res) => res.json(VISITORS));
 
 /** Mock-only: expires every token, to watch exercise-api recover from a 401. */
 app.post("/mock/expire-tokens", (req, res) => {

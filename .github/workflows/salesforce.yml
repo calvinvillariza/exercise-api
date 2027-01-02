@@ -48,7 +48,7 @@ jobs:
         run: |
           for name in SF_LOGIN_URL SF_CLIENT_ID SF_CLIENT_SECRET; do
             if [ -z "${!name}" ]; then
-              echo "::error::Repository secret $name is not set. See the README, Code inside Salesforce."
+              echo "::error::Repository secret $name is not set. See docs/salesforce.md, Deploy to the org."
               exit 1
             fi
           done
@@ -77,3 +77,15 @@ jobs:
           if [ "$DRY_RUN" = "true" ]; then flags+=(--dry-run); fi
           sf project deploy start --target-org ci --source-dir force-app \
             --test-level RunLocalTests --wait 10 "${flags[@]}"
+
+      # A deploy can't assign permissions or schedule jobs. Safe to repeat.
+      - name: Give the API access to visitors and schedule their cleanup
+        if: github.ref == 'refs/heads/main'
+        run: |
+          echo "VisitorSetup.run();" > "$RUNNER_TEMP/setup.apex"
+          # The result includes debug logs, so show only the error, if any.
+          if ! sf apex run --target-org ci --file "$RUNNER_TEMP/setup.apex" --json > "$RUNNER_TEMP/setup.json"; then
+            echo "::error::VisitorSetup failed: $(jq -r '[.data.exceptionMessage, .data.compileProblem, .name] | map(select(. != null and . != "")) | first' "$RUNNER_TEMP/setup.json")"
+            exit 1
+          fi
+          echo "Done."

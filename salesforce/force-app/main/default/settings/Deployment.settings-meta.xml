@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- VisitorCleanup runs on a schedule. Without this, Salesforce refuses to deploy
+     changes to a class that has a scheduled job. -->
+<DeploymentSettings xmlns="http://soap.sforce.com/2006/04/metadata">
+    <doesSkipAsyncApexValidation>true</doesSkipAsyncApexValidation>
+</DeploymentSettings>

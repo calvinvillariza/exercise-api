@@ -1,7 +1,7 @@
 import { Request } from "express";
 import rateLimit, { ipKeyGenerator, MemoryStore } from "express-rate-limit";
 
-const HOUR_MS = 60 * 60_000;
+export const HOUR_MS = 60 * 60_000;
 
 /** Demo requests one visitor may send per hour. */
 export const VISITOR_LIMIT = 5;
@@ -14,7 +14,7 @@ const minutesUntil = (date: Date | undefined) =>
 
 /** Must match between the limiter and getVisitorLimit, or the count shown to
  * visitors would be read from the wrong bucket. */
-const visitorKey = (req: Request) => ipKeyGenerator(req.ip ?? "unknown");
+export const visitorKey = (req: Request) => ipKeyGenerator(req.ip ?? "unknown");
 
 /** Every search uses up daily API quota, so searches get a tighter limit than
  * the general one in app.ts. The unfiltered list is cached, so it's exempt. */

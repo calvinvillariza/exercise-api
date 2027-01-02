@@ -1,10 +1,12 @@
 import { Router } from "express";
 import { SalesforceController } from "../controllers/salesforce.controller";
+import { VisitorController } from "../controllers/visitor.controller";
 import {
   createLeadLimiter,
   resetLimiter,
   searchLimiter,
 } from "../middleware/leadLimits";
+import { createVisitorLimiter } from "../middleware/visitorLimits";
 
 const salesforceRouter = Router();
 
@@ -19,5 +21,12 @@ salesforceRouter.post(
   SalesforceController.createLead,
 );
 salesforceRouter.post("/reset", resetLimiter, SalesforceController.reset);
+// Write-only on purpose: visitors are personal data, so no route returns them.
+salesforceRouter.post(
+  "/visitors",
+  VisitorController.validateNewVisitor,
+  createVisitorLimiter,
+  VisitorController.createVisitor,
+);
 
 export default salesforceRouter;
